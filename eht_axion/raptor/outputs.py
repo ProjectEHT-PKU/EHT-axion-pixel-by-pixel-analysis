@@ -54,10 +54,11 @@ def hdf_mapping(resolution: int, frequency: float) -> dict:
 
 
 def _output_file(directory, relative):
+    directory = Path(directory)
     path = directory / relative
     if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(directory.resolve()):
         raise ValueError(f"Missing/unsafe output file: {path}")
-    if any(p.is_symlink() for p in path.parents if p != directory.parent):
+    if any(p.is_symlink() for p in path.parents if p.is_relative_to(directory)):
         raise ValueError(f"Output path contains a symlink: {path}")
     return path
 

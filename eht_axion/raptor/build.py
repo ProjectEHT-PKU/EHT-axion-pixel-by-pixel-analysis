@@ -54,12 +54,12 @@ def _settings(settings):
     return result
 
 
-def _run(command, *, cwd=None, env=None, **kwargs):
-    return subprocess.run(command, cwd=cwd, env=env, check=True, **kwargs)
+def _run(command, *, cwd=None, env=None, timeout=600, **kwargs):
+    return subprocess.run(command, cwd=cwd, env=env, timeout=timeout, check=True, **kwargs)
 
 
 def _git(root, *args):
-    return _run(["git", "-C", str(root), *args], stdout=subprocess.PIPE).stdout
+    return _run(["git", "-C", str(root), *args], stdout=subprocess.PIPE, timeout=60).stdout
 
 
 def _clean_source(root, source):
@@ -71,8 +71,9 @@ def _clean_source(root, source):
         raise ValueError(f"Wrong RAPTOR commit: expected {source['commit']}, found {commit}")
     if _git(root, "status", "--porcelain", "--untracked-files=all"):
         raise ValueError("Refusing dirty RAPTOR source tree (including untracked files)")
-    remotes = subprocess.run(["git", "-C", str(root), "config", "--get-regexp", r"^remote\..*\.url$"],
-                             stdout=subprocess.PIPE, text=True, check=False).stdout.split()[1::2]
+    remote_out = subprocess.run(["git", "-C", str(root), "config", "--get-regexp", r"^remote\..*\.url$"],
+                                stdout=subprocess.PIPE, text=True, check=False, timeout=60).stdout
+    remotes = [line.split(None, 1)[1].strip() for line in remote_out.splitlines() if len(line.split(None, 1)) == 2]
     if source["repository"] not in {normalize_repository(url) for url in remotes}:
         raise ValueError(f"No git remote of {root} points to {source['repository']} (remotes: {remotes})")
     return commit

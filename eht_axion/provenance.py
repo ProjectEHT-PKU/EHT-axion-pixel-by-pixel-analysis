@@ -213,7 +213,7 @@ def verify_input_stages(paths):
         path = Path(value)
         if path.name == "manifest.json":
             record = json.loads(path.read_text())
-            if is_stage_manifest(record):
+            if isinstance(record, dict) and {"stage", "complete", "outputs"}.issubset(record):
                 verify_stage(path.parent)
 
 
@@ -242,10 +242,10 @@ def stage_directory(destination, stage, config, input_paths=()):
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError as exc:
         raise RuntimeError(f"Stage locked: {lock}; inspect owner before clearing stale lock") from exc
-    with os.fdopen(fd, "w") as stream:
-        stream.write(json.dumps({"pid": os.getpid(), "started": time.time()}))
     temporary = None
     try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(json.dumps({"pid": os.getpid(), "started": time.time()}))
         if destination.exists():
             manifest = verify_stage(destination)
             recorded = {k: manifest.get(k) for k in ("stage", "config", "inputs")}
@@ -258,9 +258,10 @@ def stage_directory(destination, stage, config, input_paths=()):
         temporary = Path(tempfile.mkdtemp(prefix=destination.name + ".building-", dir=destination.parent))
         started = time.perf_counter()
         yield temporary
-        files = [p for p in sorted(temporary.rglob("*")) if p.is_file() and p.name != "manifest.json"]
-        if any(p.is_symlink() for p in files):
+        entries = list(sorted(temporary.rglob("*")))
+        if any(p.is_symlink() for p in entries):
             raise ValueError("Stage products must be regular files, not symlinks")
+        files = [p for p in entries if p.is_file() and p != temporary / "manifest.json"]
         if not files:
             raise ValueError(f"Stage {stage} produced no files")
         outputs = [{"path": str(p.relative_to(temporary)), **product_schema(p)} for p in files]

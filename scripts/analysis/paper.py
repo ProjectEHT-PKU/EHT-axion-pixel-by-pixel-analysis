@@ -106,10 +106,16 @@ def sig(value, digits):
     value = float(value)
     if value == 0:
         return "0"
-    places = digits - 1 - int(np.floor(np.log10(abs(value))))
+    exponent = int(np.floor(np.log10(abs(value))))
+    places = digits - 1 - exponent
+    rounded = round(value, places)
+    if rounded != 0:
+        new_exponent = int(np.floor(np.log10(abs(rounded))))
+        if new_exponent > exponent:
+            places = digits - 1 - new_exponent
     if places < 0:
         return f"{round(value, places):.0f}"
-    return f"{value:.{places}f}"
+    return f"{rounded:.{places}f}"
 
 
 def approx(value):
@@ -888,6 +894,7 @@ def run(args):
     from scripts.analysis.constraints import theory_aperture_operator
     from eht_axion.evpa import circular_difference
 
+    provenance.reject_directory_symlinks(args.output_root.absolute())
     destination = args.output_root.resolve()
     if destination.exists():
         raise FileExistsError(f"New output root required: {destination}")

@@ -32,7 +32,8 @@ from eht_axion.experiment import (
     ANGULAR_BINS, DEFAULT_PATH, analysis_geometry, physical_scale, read_experiment,
 )
 from eht_axion.provenance import (
-    describe_inputs, manifest_path, require_declared_outputs, stage_directory, verify_stage,
+    describe_inputs, manifest_path, reject_directory_symlinks, require_declared_outputs,
+    stage_directory, verify_stage,
 )
 from eht_axion.raptor.images import input_cadence_hours
 
@@ -349,6 +350,7 @@ def prepare_constraint_inputs(ensemble, expected, config, products):
 def run(args):
     config = read_experiment(args.config)
     features = config['analysis']['features']
+    reject_directory_symlinks(args.output_root.absolute())
     if args.output_root.exists():
         raise FileExistsError('New output root required')
     products, inputs = validate_expected_signal(args.expected_signal.resolve(), config)

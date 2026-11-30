@@ -303,11 +303,16 @@ def _json(path, record):
 
 
 def _kill_group(process):
+    if process.poll() is not None:
+        return
     try:
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
-    process.wait()
+    try:
+        process.wait()
+    except OSError:
+        pass
 
 
 class _JobCancelled(BaseException):
@@ -331,8 +336,10 @@ class _Processes:
         with self.lock:
             if self.cause is None:
                 self.cause = cause
+            if self.cancelled.is_set():
+                return
             self.cancelled.set()
-            processes = list(self.processes)
+            processes = [p for p in self.processes if p.poll() is None]
         # Do not hold the registry lock while waiting for children.
         for process in processes:
             _kill_group(process)
@@ -344,10 +351,14 @@ _EXECUTION = ContextVar("raptor_job_execution", default=None)
 def _observed_cpu_set(pid):
     """OpenMP binds each TID separately; the leader mask may be one core."""
     cpus = set()
-    for entry in (Path("/proc") / str(pid) / "task").glob("[0-9]*"):
+    try:
+        entries = list((Path("/proc") / str(pid) / "task").glob("[0-9]*"))
+    except OSError:
+        return None
+    for entry in entries:
         try:
             cpus.update(os.sched_getaffinity(int(entry.name)))
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError, OSError):
             # OpenMP threads can disappear between enumeration and observation.
             continue
     return sorted(cpus) if cpus else None
@@ -378,7 +389,7 @@ def _execute(command, cwd, env, stdout, stderr, timeout):
                         if observed is not None and (requested is None or
                                                      set(observed).issubset(requested)):
                             receipt["actual_cpu_set"] = observed
-                    except ProcessLookupError:
+                    except (ProcessLookupError, PermissionError, OSError):
                         pass
                 remaining = None if timeout is None else timeout - (time.perf_counter() - started)
                 if remaining is not None and remaining <= 0:
@@ -387,6 +398,8 @@ def _execute(command, cwd, env, stdout, stderr, timeout):
                     return process.returncode, True
                 try:
                     code = process.wait(timeout=.1 if remaining is None else min(.1, remaining))
+                    with registry.lock:
+                        registry.processes.discard(process)
                     receipt["returncode"] = code
                     registry.check()
                     return code, False
