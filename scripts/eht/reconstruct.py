@@ -201,7 +201,8 @@ def run_i(plan, core, eh, out):
          no_I_noise_inflation=True, no_reverse_taper=True, rf_hz=float(native.rf),
          fov_uas=float(fixed.fovx() / eh.RADPERUAS), zbl_jy=float(c['zbl_jy']),
          fixed_I_total_flux_jy=float(fixed.total_flux()),
-         note='the compact flux (zbl) is adapted from eht_imaging.zbl_jy in experiment.yaml; no image renormalization'))
+         note=('the compact flux (zbl) is adapted from eht_imaging.zbl_jy in experiment.yaml; '
+               'no image renormalization')))
 
 
 def load_gaincal_base(path, c, eh):

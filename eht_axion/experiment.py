@@ -42,8 +42,8 @@ SCHEMA = {
     "raptor.radial_tables": {"low", "high"},
     "raptor.grid": {"nxlone", "xprobmin", "xprobmax", "hslope"},
     "eht_imaging": {
-        "inputs", "gain_tol", "zbl_jy", "fsys", "solve_sites", "fixed_sites", "feed_rotation", "p_data", "p_reg",
-        "norm_reg",
+        "inputs", "gain_tol", "zbl_jy", "fsys", "solve_sites", "fixed_sites", "feed_rotation",
+        "p_data", "p_reg", "norm_reg",
         "initial_m", "initial_evpa_deg", "rounds", "restart_rounds", "restart_blur_uas",
         "restart_domain_epsilon", "maxit", "stop", "shift_objective_constant", "uv_min",
         "uncertainty_draws", "seed", "covariance_ddof", "residual_d_sigma",
@@ -292,7 +292,8 @@ def _validate_eht_imaging(config):
             or any(type(r) is not int or not 2 <= r <= c["rounds"] for r in restarts)):
         raise ValueError("eht_imaging.restart_rounds must be distinct rounds in [2, rounds]")
     refine = _section(config, "eht_imaging.refine")
-    for key in ("outer_rounds", "maxiter", "check_every"):
+    _integer(refine["outer_rounds"], "eht_imaging.refine.outer_rounds", low=0)
+    for key in ("maxiter", "check_every"):
         _integer(refine[key], f"eht_imaging.refine.{key}")
     for key in ("gap_atol", "time_limit"):
         _positive(refine[key], f"eht_imaging.refine.{key}")
@@ -460,8 +461,8 @@ def eht_imaging_parameters(config, locations):
 
 _EHT_PARAMETER_ORDER = (
     "input_root", "official_script", "inputs", "npix", "fov_uas",
-    "gain_tol", "zbl_jy", "fsys", "solve_sites", "fixed_sites", "feed_rotation", "p_data", "p_reg", "norm_reg",
-    "initial_m",
+    "gain_tol", "zbl_jy", "fsys", "solve_sites", "fixed_sites", "feed_rotation",
+    "p_data", "p_reg", "norm_reg", "initial_m",
     "initial_evpa_deg", "rounds", "restart_rounds", "restart_blur_uas", "restart_domain_epsilon",
     "maxit", "stop", "shift_objective_constant", "uv_min", "blur_fwhm_uas", "uncertainty_draws",
     "seed", "covariance_ddof", "residual_d_sigma",

@@ -150,7 +150,8 @@ def run(a, plan, core, eh, out):
     rounds.save(out/'rounds.npz')
     original.dump(out/'termination.json', dict(
         all_P_numerically_certified=all(s['P']['numerically_certified'] for s in steps),
-        joint_D_optimality='not verified', D_refitted=True, outer_rounds=refine['outer_rounds'],
+        joint_D_optimality='not verified', D_refitted=bool(refine['outer_rounds'] > 0),
+        outer_rounds=refine['outer_rounds'],
         reason='explicit outer budget; final P aligned with last D', blur_restarts=False))
     return steps
 

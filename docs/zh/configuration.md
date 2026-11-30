@@ -119,7 +119,7 @@ pixi run python -c "from eht_axion.experiment import read_experiment; read_exper
 | `seed` | `20210405` | – | 基础非负整数随机数种子；第 $d$ 天使用 `SeedSequence([seed, day])` | `sample.py` |
 | `covariance_ddof` | `1` | – | 四天 $(\operatorname{Re} D, \operatorname{Im} D)$ 样本协方差的自由度修正（delta degrees of freedom，$\in [0, 3]$） | `d_distribution`、`sample.py` |
 | `residual_d_sigma` | `0.01` | – | `fixed_sites` 在每个实部/虚部分量（$\operatorname{Re}$、$\operatorname{Im}$）上的零均值高斯标准差 | `sample_dterms`、`sample.py` |
-| `refine.outer_rounds` | `100` | 轮 | 最终 $P$ 求解前精确 $P$ 求解与前向 $D$ 重拟合的外层交替轮数 | `refine.py` |
+| `refine.outer_rounds` | `0` | 轮 | 在 50 轮 Paper VII 基准阶段之后额外追加的精确 $P$ / 前向 $D$ 交替轮数（`0` 表示严格保留 Paper VII 表 6 的 $n_{\mathrm{iter}}=50$ D 项解，仅对最终对齐的 $P$ 做凸对偶间隙认证） | `refine.py` |
 | `refine.gap_atol` | `1.0e-06` | 目标函数 | 每次原始–对偶混合梯度（PDHG）$P$ 求解的对偶间隙（duality gap）证书绝对容差 | `refine.py` |
 | `refine.maxiter` | `20000` | 迭代步 | `refine.py` 中单次 $P$ 求解的 PDHG 最大迭代步数 | `refine.py` |
 | `refine.check_every` | `500` | 迭代步 | 计算对偶间隙下界的迭代间隔 | `refine.py` |

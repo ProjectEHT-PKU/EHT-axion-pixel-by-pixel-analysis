@@ -43,7 +43,8 @@ def test_affinity_cgroup_v2_counts_reclaimable_inactive_file(tmp_path):
         return orig_path(arg, *rest)
 
     with patch.object(affinity, "Path", side_effect=fake_path):
-        # Without inactive_file, remaining=1 GiB < 4.5 GiB would raise; with 5 GiB inactive_file, remaining=6 GiB passes.
+        # Without inactive_file, remaining=1 GiB < 4.5 GiB raises;
+        # with 5 GiB inactive_file, remaining=6 GiB passes.
         affinity.check_memory(1, minimum_per_worker_bytes=int(2.5 * 1024**3))
 
 

@@ -111,8 +111,8 @@ eht_imaging:  # observation input: Paper IV/VII method (fixed I, D-term solution
   seed: 20210405
   covariance_ddof: 1
   residual_d_sigma: 0.01         # ehtim cerror convention: 1% SD per real/imag component
-  refine:                        # scripts/eht/refine.py: exact convex P solve + D refits of the fiducial stage
-    outer_rounds: 100            # P solve / D refit alternations before the final P solve
+  refine:                        # scripts/eht/refine.py: exact convex P certification aligned to fiducial D terms
+    outer_rounds: 0              # 0: keep Paper VII Table 6 n_iter=50 fiducial D terms; certify final P only
     gap_atol: 1.0e-06            # P duality-gap certificate tolerance
     maxiter: 20000               # P solver iterations per call
     check_every: 500             # P solver certificate cadence (iterations)

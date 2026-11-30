@@ -80,7 +80,7 @@ $$
 
 `solve_problem` 在约化变量 $x = P / I$ 上采用对角预条件的原始–对偶混合梯度法（primal–dual hybrid gradient, PDHG，步长安全系数 $\theta = 0.99 < 1$，径向熵邻近算子采用带保护区间的牛顿–二分法精确求解），并每隔 `check_every`（`500`）步计算一次可行的 Fenchel–Rockafellar 对偶下界。当最佳原始目标值与最佳对偶下界之差满足 $\text{best\_primal} - \text{best\_lower} \le \text{gap\_atol}$（`1e-6`）时，返回的解即获得**数值对偶间隙（duality gap）证书**（浮点证书，非区间算术证明）。
 
-`scripts/eht/refine.py`（阶段 `eht:refine`）以基准阶段的 `final-raw-IQU.fits` 和 `final-dterms.json` 为起点，执行 `outer_rounds = 100` 轮带证书的 PDHG $P$ 求解（`maxiter = 20000`、`time_limit = 300` s）与前向 `L-BFGS-B` D 项重拟合（参数 `eht_imaging.refine.d_optimizer`，逐次记录于 `D-optimizer-records.json`），最后执行第 101 次 $P$ 求解以对齐最终 D 项，其结果即最终的 `final-*` 图像；第 1–100 轮保存在 `rounds.npz`。
+`scripts/eht/refine.py`（阶段 `eht:refine`）以 50 轮 Paper VII 基准阶段的 `final-raw-IQU.fits` 和 `final-dterms.json` 为起点，执行 `outer_rounds` 轮（默认 `0`，严格保留 Paper VII 表 6 的 $n_{\mathrm{iter}} = 50$ D 项解，避免基准阶段后额外无先验交替引发的 D 项漂移）带证书的 PDHG $P$ 求解（`maxiter = 20000`、`time_limit = 300` s）与前向 `L-BFGS-B` D 项重拟合（参数 `eht_imaging.refine.d_optimizer`，逐次记录于 `D-optimizer-records.json`），最后执行一次对齐最终 D 项的带证书 PDHG $P$ 求解，其结果即最终的 `final-*` 图像。
 
 ### D 项蒙特卡罗与系综汇总
 

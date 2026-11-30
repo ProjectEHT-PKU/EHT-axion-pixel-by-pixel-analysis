@@ -73,7 +73,11 @@ def _clean_source(root, source):
         raise ValueError("Refusing dirty RAPTOR source tree (including untracked files)")
     remote_out = subprocess.run(["git", "-C", str(root), "config", "--get-regexp", r"^remote\..*\.url$"],
                                 stdout=subprocess.PIPE, text=True, check=False, timeout=60).stdout
-    remotes = [line.split(None, 1)[1].strip() for line in remote_out.splitlines() if len(line.split(None, 1)) == 2]
+    remotes = [
+        line.split(None, 1)[1].strip()
+        for line in remote_out.splitlines()
+        if len(line.split(None, 1)) == 2
+    ]
     if source["repository"] not in {normalize_repository(url) for url in remotes}:
         raise ValueError(f"No git remote of {root} points to {source['repository']} (remotes: {remotes})")
     return commit

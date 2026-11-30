@@ -155,7 +155,9 @@ def check_memory(workers, minimum_per_worker_bytes=int(2.5 * 1024**3)):
                     limit_val = int(limit_file.read_text().strip())
                     if limit_val < (1 << 60):
                         usage_val = int(usage_file.read_text().strip())
-                        reclaimable = _cgroup_stat_bytes(folder / 'memory.stat', ('total_inactive_file', 'inactive_file', 'cache'))
+                        reclaimable = _cgroup_stat_bytes(
+                            folder / 'memory.stat', ('total_inactive_file', 'inactive_file', 'cache')
+                        )
                         remaining = max(0, limit_val - max(0, usage_val - reclaimable))
                         available = min(available, remaining)
             except (OSError, ValueError):

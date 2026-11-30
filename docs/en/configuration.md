@@ -119,7 +119,7 @@ The compact zero-baseline flux density (`zbl_jy = 0.50` Jy) matches the 2023-D01
 | `seed` | `20210405` | – | Base integer RNG seed ($\ge 0$); day $d$ uses `SeedSequence([seed, day])` | `sample.py` |
 | `covariance_ddof` | `1` | – | Delta degrees of freedom ($\in [0, 3]$) for the 4-day $(\operatorname{Re} D, \operatorname{Im} D)$ covariance | `d_distribution`, `sample.py` |
 | `residual_d_sigma` | `0.01` | – | Per-component ($\operatorname{Re}$, $\operatorname{Im}$) zero-mean Gaussian SD for `fixed_sites` | `sample_dterms`, `sample.py` |
-| `refine.outer_rounds` | `100` | rounds | Alternating exact-$P$ / forward-$D$ rounds before the final $P$ solve | `refine.py` |
+| `refine.outer_rounds` | `0` | rounds | Extra alternating exact-$P$ / forward-$D$ rounds after the 50-round Paper VII fiducial stage (`0`: keep Paper VII Table 6 $n_{\mathrm{iter}}=50$ D terms and certify final aligned $P$ only) | `refine.py` |
 | `refine.gap_atol` | `1.0e-06` | objective | Primal–dual gap certificate tolerance per PDHG $P$ solve | `refine.py` |
 | `refine.maxiter` | `20000` | iterations | PDHG iteration cap per $P$ solve in `refine.py` | `refine.py` |
 | `refine.check_every` | `500` | iterations | Iteration interval between dual-gap evaluations | `refine.py` |
