@@ -91,12 +91,13 @@ An alternative YAML file passed via `--config PATH` must contain the exact same 
 
 ### `eht_imaging`
 
-Note that the compact zero-baseline flux density (`zbl = 0.60` Jy) of the total-intensity reconstruction is fixed inside the official EHT imaging script rather than `configs/experiment.yaml`; polarimetric stages use `fixed.total_flux()` from the reconstructed Stage `I` image.
+The compact zero-baseline flux density (`zbl_jy = 0.50` Jy) matches the 2023-D01-01 `SR2` `AA–AP` median compact flux ($0.4994\text{--}0.5000\,\mathrm{Jy}$ across the four days) and is substituted into the adapted official EHT imaging script; polarimetric stages use `fixed.total_flux()` from the reconstructed Stage `I` image.
 
 | Key | Value | Unit | Meaning and validation | Read by |
 |---|---|---|---|---|
 | `inputs` | `{95: [...], 96: [...], 100: [...], 101: [...]}` | – | `[filename, sha256]` of each day's HOPS `SR2_M87_2017_<day>_lo_hops_zbl-dtcal+selfcal.uvfits` | `reconstruct.py` (SHA-256 of the file bytes in `$EHT_INPUT_ROOT/eht/`) |
 | `gain_tol` | `[0.02, 0.2]` | – | `[lower, upper]` fractional gain tolerances for shared-gain `selfcal` | `reconstruct.py` (`--stage I`) |
+| `zbl_jy` | `0.50` | $\mathrm{Jy}$ | Compact zero-baseline total flux density ($> 0$) substituted into `official-I-120-direct.py` and checked within $\pm 2\%$ on `final-fixedI.fits` | `reconstruct.py`, `refine.py`, `sample.py` |
 | `fsys` | `0.005` | – | Fractional systematic noise added in quadrature to `RL`/`LR` sigmas ($> 0$) | `add_fsys` in `reconstruct.py`, `refine.py`, `sample.py` |
 | `solve_sites` | `['AZ', 'LM', 'PV']` | – | Stations whose D terms are solved (disjoint from `fixed_sites`) | `reconstruct.py`, `refine.py`, `sample.py` |
 | `fixed_sites` | `['AA', 'AP', 'SM', 'JC']` | – | Stations pre-corrected for leakage in released HOPS `uvfits` | `load_native` metadata, `sample_dterms` |

@@ -91,10 +91,11 @@ def locations(args):
     return result
 
 
-def adapt_official(text, fov_uas):
-    """Only these two unique exact source substitutions are permitted."""
+def adapt_official(text, fov_uas, zbl_jy):
+    """Only these three unique exact source substitutions are permitted."""
     for old, new in (("ttype     = 'nfft'", "ttype     = 'direct'"),
-                     ('fov       = 128*eh.RADPERUAS', f'fov       = {fov_uas:g}*eh.RADPERUAS')):
+                     ('fov       = 128*eh.RADPERUAS', f'fov       = {fov_uas:g}*eh.RADPERUAS'),
+                     ('zbl        = 0.60', f'zbl        = {float(zbl_jy)!r}')):
         if text.count(old) != 1:
             raise ValueError(f'Official adaptation anchor differs: {old}')
         text = text.replace(old, new, 1)
@@ -121,13 +122,13 @@ def build_plan(args):
     raw = (rawroot / name).resolve(strict=True)
     if provenance.sha256(raw) != expected:
         raise ValueError(f'raw HOPS input checksum differs from experiment.yaml eht_imaging.inputs: {raw}')
-    adapt_official(Path(c['official_script']).read_text(), c['fov_uas'])
+    adapt_official(Path(c['official_script']).read_text(), c['fov_uas'], c['zbl_jy'])
     inputs = [raw, Path(c['official_script'])]
     if args.i_root:
         m, files = stage_inputs(args.i_root, 'I', args.day, I_PRODUCTS)
         upstream = m['config']['parameters']
-        for key in ('npix', 'fov_uas'):
-            if upstream[key] != c[key]:
+        for key in ('npix', 'fov_uas', 'zbl_jy'):
+            if upstream.get(key) != c[key]:
                 raise ValueError(f'I-stage domain differs: {key}')
         inputs.extend(files)
     # ehtim is pinned by pixi.lock (in git); only its version is recorded and checked.
@@ -161,7 +162,7 @@ def run_i(plan, core, eh, out):
                                            fixed_sites=c['fixed_sites'], solve_sites=c['solve_sites'])
     text = Path(c['official_script']).read_text()
     executable = out / 'official-I-120-direct.py'
-    executable.write_text(adapt_official(text, c['fov_uas']))
+    executable.write_text(adapt_official(text, c['fov_uas'], c['zbl_jy']))
     with patch.object(sys, 'argv', [str(executable), '-i', plan['raw'], '-o', str(out / I_PRODUCTS[0])]):
         ns = runpy.run_path(str(executable), run_name='__main__')
     fixed = ns['im_out']  # restored 5uas image, NOT the pre-restoration imgr checkpoint
@@ -198,8 +199,9 @@ def run_i(plan, core, eh, out):
          source='pre-I native circular, scan averaged; preserved unequal RL/LR errors',
          gain_model=f"final 5uas-restored {c['fov_uas']:g}uas fixed I; all stations including PV",
          no_I_noise_inflation=True, no_reverse_taper=True, rf_hz=float(native.rf),
-         fov_uas=float(fixed.fovx() / eh.RADPERUAS), fixed_I_total_flux_jy=float(fixed.total_flux()),
-         note='the compact flux (zbl) is set inside the unchanged official script; no image renormalization'))
+         fov_uas=float(fixed.fovx() / eh.RADPERUAS), zbl_jy=float(c['zbl_jy']),
+         fixed_I_total_flux_jy=float(fixed.total_flux()),
+         note='the compact flux (zbl) is adapted from eht_imaging.zbl_jy in experiment.yaml; no image renormalization'))
 
 
 def load_gaincal_base(path, c, eh):
@@ -228,6 +230,10 @@ def validate_fixed(image, c, eh):
             or not np.isfinite(image.imvec).all() or np.any(image.imvec <= 0)):
         raise ValueError('fixed I must already be positive finite on the shared sky grid; '
                          'no regrid or renormalization')
+    flux = float(image.total_flux())
+    zbl = float(c['zbl_jy'])
+    if abs(flux - zbl) > 0.02 * zbl:
+        raise ValueError(f'fixed I total flux {flux:.6g} Jy deviates from zbl_jy={zbl:.6g} Jy by >2%')
 
 
 def initial_image(fixed, c):

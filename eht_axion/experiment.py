@@ -42,7 +42,7 @@ SCHEMA = {
     "raptor.radial_tables": {"low", "high"},
     "raptor.grid": {"nxlone", "xprobmin", "xprobmax", "hslope"},
     "eht_imaging": {
-        "inputs", "gain_tol", "fsys", "solve_sites", "fixed_sites", "feed_rotation", "p_data", "p_reg",
+        "inputs", "gain_tol", "zbl_jy", "fsys", "solve_sites", "fixed_sites", "feed_rotation", "p_data", "p_reg",
         "norm_reg",
         "initial_m", "initial_evpa_deg", "rounds", "restart_rounds", "restart_blur_uas",
         "restart_domain_epsilon", "maxit", "stop", "shift_objective_constant", "uv_min",
@@ -262,7 +262,7 @@ def _validate_eht_imaging(config):
         raise ValueError("eht_imaging.gain_tol must be [lower, upper] fractional gain tolerances")
     for value in gain_tol:
         _positive(value, "eht_imaging.gain_tol")
-    for key in ("fsys", "restart_blur_uas", "stop", "uv_min", "residual_d_sigma"):
+    for key in ("zbl_jy", "fsys", "restart_blur_uas", "stop", "uv_min", "residual_d_sigma"):
         _positive(c[key], f"eht_imaging.{key}")
     _number(c["initial_m"], "eht_imaging.initial_m", low=0, high=1, open_low=True, open_high=True)
     _number(c["restart_domain_epsilon"], "eht_imaging.restart_domain_epsilon",
@@ -460,7 +460,7 @@ def eht_imaging_parameters(config, locations):
 
 _EHT_PARAMETER_ORDER = (
     "input_root", "official_script", "inputs", "npix", "fov_uas",
-    "gain_tol", "fsys", "solve_sites", "fixed_sites", "feed_rotation", "p_data", "p_reg", "norm_reg",
+    "gain_tol", "zbl_jy", "fsys", "solve_sites", "fixed_sites", "feed_rotation", "p_data", "p_reg", "norm_reg",
     "initial_m",
     "initial_evpa_deg", "rounds", "restart_rounds", "restart_blur_uas", "restart_domain_epsilon",
     "maxit", "stop", "shift_objective_constant", "uv_min", "blur_fwhm_uas", "uncertainty_draws",

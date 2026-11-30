@@ -80,7 +80,7 @@ Image-cube `stokes.npy` axes are `(time, state, x, y, Stokes)` with channels `[I
 
 ```text
 I<day>/                          stage eht:i
-  official-I-120-direct.py       the official script as executed (two adapted strings)
+  official-I-120-direct.py       the official script as executed (three adapted strings)
   final-fixedI.fits              fixed total-intensity image (64 x 64, 120 uas)
   clean-gaincal-pol.uvfits       native circular visibilities with shared R=L gains applied
   shared-gains.npz, polarization-input.json

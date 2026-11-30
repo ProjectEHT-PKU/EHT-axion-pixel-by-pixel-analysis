@@ -46,7 +46,7 @@ def science_settings(config_path):
     config = read_experiment(config_path)
     c, image = config['eht_imaging'], config['shared']['image']
     return dict(npix=image['shape'], fov_uas=image['fov_uas'], blur_fwhm_uas=image['blur_fwhm_uas'],
-                uv_min=c['uv_min'], fsys=c['fsys'], covariance_ddof=c['covariance_ddof'],
+                zbl_jy=c['zbl_jy'], uv_min=c['uv_min'], fsys=c['fsys'], covariance_ddof=c['covariance_ddof'],
                 residual_component_sigma=c['residual_d_sigma'], solve_sites=c['solve_sites'],
                 fixed_sites=c['fixed_sites'], sites=sorted(c['solve_sites'] + c['fixed_sites']),
                 p_data=c['p_data'], p_reg=c['p_reg'], norm_reg=c['norm_reg'],

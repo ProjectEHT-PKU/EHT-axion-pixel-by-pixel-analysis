@@ -32,7 +32,7 @@ def plan_args(tmp_path, monkeypatch):
     raw.write_bytes(b'synthetic circular UVFITS placeholder')
     experiment['eht_imaging']['inputs'][95][1] = w.provenance.sha256(raw)
     official = tmp_path / 'official.py'
-    official.write_text("ttype     = 'nfft'\nfov       = 128*eh.RADPERUAS\n")
+    official.write_text("ttype     = 'nfft'\nfov       = 128*eh.RADPERUAS\nzbl        = 0.60\n")
     path = tmp_path / 'experiment.yaml'
     path.write_text(yaml.safe_dump(experiment))
     dist = SimpleNamespace(version='1.3.2', files=[], locate_file=lambda f: f)
@@ -118,25 +118,31 @@ def test_wrong_hash_existing_destination_and_output_source_protection(plan_args)
         w.build_plan(plan_args)
 
 
-@pytest.mark.parametrize('text', ['', "ttype = 'nfft'\nfov       = 128*eh.RADPERUAS",
-    "ttype     = 'nfft'\n" * 2 + 'fov       = 128*eh.RADPERUAS',
-    "ttype     = 'nfft'\nfov = 128*eh.RADPERUAS"])
+@pytest.mark.parametrize('text', [
+    '',
+    "ttype = 'nfft'\nfov       = 128*eh.RADPERUAS\nzbl        = 0.60",
+    "ttype     = 'nfft'\n" * 2 + 'fov       = 128*eh.RADPERUAS\nzbl        = 0.60',
+    "ttype     = 'nfft'\nfov = 128*eh.RADPERUAS\nzbl        = 0.60",
+    "ttype     = 'nfft'\nfov       = 128*eh.RADPERUAS\nzbl = 0.60",
+    "ttype     = 'nfft'\nfov       = 128*eh.RADPERUAS\nzbl        = 0.60\nzbl        = 0.60",
+])
 def test_adapt_requires_unique_exact_anchors(text):
     with pytest.raises(ValueError, match='anchor'):
-        w.adapt_official(text, 120.0)
+        w.adapt_official(text, 120.0, 0.50)
 
 
-def test_adaptation_changes_only_two_exact_strings():
-    text = ("# nfft 128 remains here\nttype     = 'nfft' # retained\n"
-            'fov       = 128*eh.RADPERUAS # retained\nrest = 5\n')
-    expected = text.replace("ttype     = 'nfft'", "ttype     = 'direct'")
-    assert w.adapt_official(text, 120.0) == expected.replace(
-        'fov       = 128*eh.RADPERUAS', 'fov       = 120*eh.RADPERUAS')
+def test_adaptation_changes_only_three_exact_strings():
+    text = ("# nfft 128 0.60 remains here\nttype     = 'nfft' # retained\n"
+            'fov       = 128*eh.RADPERUAS # retained\nzbl        = 0.60 # retained\nrest = 5\n')
+    expected = (text.replace("ttype     = 'nfft'", "ttype     = 'direct'")
+                .replace('fov       = 128*eh.RADPERUAS', 'fov       = 120*eh.RADPERUAS')
+                .replace('zbl        = 0.60', 'zbl        = 0.5'))
+    assert w.adapt_official(text, 120.0, 0.50) == expected
 
 
 class Image:
     def __init__(self):
-        self.imvec = np.array([.1, .2, .15, .15])
+        self.imvec = np.array([.1, .15, .125, .125])
         self.qvec = self.imvec * .1
         self.uvec = np.zeros(4)
         self.vvec = np.zeros(4)
@@ -203,7 +209,7 @@ class Observation:
 
 def test_i_native_before_full_pipeline_restored_model_shared_all_station_gains(tmp_path, config, monkeypatch):
     source = tmp_path / 'official.py'
-    source.write_text("ttype     = 'nfft'\nfov       = 128*eh.RADPERUAS\n")
+    source.write_text("ttype     = 'nfft'\nfov       = 128*eh.RADPERUAS\nzbl        = 0.60\n")
     config['official_script'] = str(source)
     native, fixed = Observation(), Image()
     core = SimpleNamespace(load_native=Mock(return_value=(native, {'synthetic': True})))
@@ -227,7 +233,8 @@ def test_i_native_before_full_pipeline_restored_model_shared_all_station_gains(t
     def run(path, run_name):
         core.load_native.assert_called_once()  # native captured BEFORE I conversion
         assert run_name == '__main__'
-        assert '120*eh.RADPERUAS' in Path(path).read_text()
+        adapted = Path(path).read_text()
+        assert '120*eh.RADPERUAS' in adapted and 'zbl        = 0.5' in adapted
         assert sys.argv[-1] == str(tmp_path / 'final-fixedI.fits')
         Path(sys.argv[-1]).write_text('restored final image')
         return dict(im_out=fixed,
@@ -251,12 +258,13 @@ def test_i_native_before_full_pipeline_restored_model_shared_all_station_gains(t
     assert receipt['rf_hz'] == native.rf
     assert receipt['uv_min'] == 1e8 and receipt['zero_baselines_excluded_before_shared_gain_solve']
     assert receipt['official_I_zero_baseline_workflow_unchanged']
+    assert receipt['zbl_jy'] == 0.50
     assert (tmp_path / 'clean-gaincal-pol.uvfits').is_file()
 
 
 def test_i_rejects_nonshared_gains(tmp_path, config, monkeypatch):
     source = tmp_path / 'official.py'
-    source.write_text("ttype     = 'nfft'\nfov       = 128*eh.RADPERUAS\n")
+    source.write_text("ttype     = 'nfft'\nfov       = 128*eh.RADPERUAS\nzbl        = 0.60\n")
     config['official_script'] = str(source)
     native = Observation()
     bad = np.array([(1.+0j, 2.+0j)], dtype=[('rscale', complex), ('lscale', complex)])
@@ -375,3 +383,36 @@ def test_source_stage_must_declare_consumed_products(tmp_path, monkeypatch):
         w.stage_inputs(tmp_path, 'I', 95, w.I_PRODUCTS)
     verified.assert_called_once_with(tmp_path)
     declared.assert_called_once_with(tmp_path, [tmp_path / p for p in w.I_PRODUCTS])
+
+
+def test_validate_fixed_enforces_zbl_tolerance(config):
+    eh = SimpleNamespace(RADPERUAS=1.)
+    config = dict(config, npix=2, fov_uas=120.0, zbl_jy=0.50)
+    good = Image()
+    w.validate_fixed(good, config, eh)
+    bad = Image()
+    bad.imvec = bad.imvec * 1.2  # 0.60 Jy != 0.50 Jy (+20% > 2%)
+    with pytest.raises(ValueError, match='zbl_jy'):
+        w.validate_fixed(bad, config, eh)
+
+
+def test_fiducial_plan_rejects_missing_or_mismatched_upstream_zbl(plan_args, tmp_path, monkeypatch):
+    plan_args.stage = 'fiducial'
+    i_root = tmp_path / 'i-stage'
+    i_root.mkdir()
+    for name in w.I_PRODUCTS:
+        (i_root / name).write_text('synthetic')
+    (i_root / 'manifest.json').write_text('{}')
+    plan_args.i_root = i_root
+    # Missing zbl_jy in legacy manifest -> clean ValueError (not KeyError)
+    legacy_params = dict(npix=64, fov_uas=120.0)
+    monkeypatch.setattr(w, 'stage_inputs', lambda *a, **k: (
+        dict(stage='eht:i', config=dict(day=95, parameters=legacy_params)),
+        [i_root / 'manifest.json', *(i_root / p for p in w.I_PRODUCTS)],
+    ))
+    with pytest.raises(ValueError, match='zbl_jy'):
+        w.build_plan(plan_args)
+    # Mismatched zbl_jy
+    legacy_params['zbl_jy'] = 0.60
+    with pytest.raises(ValueError, match='zbl_jy'):
+        w.build_plan(plan_args)

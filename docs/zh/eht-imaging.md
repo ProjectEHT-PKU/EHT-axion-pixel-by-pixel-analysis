@@ -50,7 +50,7 @@ pixi run -e eht-summary eht-summarize
 ### 阶段 `I`：固定总强度与共享增益
 
 `scripts/eht/reconstruct.py --stage I` 发布阶段 `eht:i`：
-1. 复制官方 EHT 成像脚本，并在源码中**仅做两处精确字符串替换**后运行：`"ttype     = 'nfft'"` $\to$ `"ttype     = 'direct'"`（直接傅里叶变换）以及 `'fov       = 128*eh.RADPERUAS'` $\to$ `'fov       = 120*eh.RADPERUAS'`（视场，field of view, FOV）。其余所有设置——包括致密源零基线流量 `zbl = 0.60` Jy 和生成最终图像 `im_out` 的 $5\,\mu\mathrm{as}$ 恢复模糊——全部保持原样。代码校验 `im_out` 严格为正、有限且位于 $64 \times 64$、$120\,\mu\mathrm{as}$ 网格上，保存为 `final-fixedI.fits`。
+1. 复制官方 EHT 成像脚本，并在源码中**仅做三处精确字符串替换**后运行：`"ttype     = 'nfft'"` $\to$ `"ttype     = 'direct'"`（直接傅里叶变换）、`'fov       = 128*eh.RADPERUAS'` $\to$ `'fov       = 120*eh.RADPERUAS'`（视场，field of view, FOV）以及 `'zbl        = 0.60'` $\to$ `'zbl        = 0.5'`（来自 `eht_imaging.zbl_jy`，对齐 2023-D01-01 `SR2` 发布数据的 $0.50\,\mathrm{Jy}$ 致密流量；官方脚本第 246 行第一轮 LMT 预校准的 `gausspriorLMT` `0.6` 保持原样，仅留存约 $1.1\%$ 第一轮初值残差）。其余所有设置——包括生成最终图像 `im_out` 的 $5\,\mu\mathrm{as}$ 恢复模糊——全部保持原样。代码校验 `im_out` 严格为正、有限、位于 $64 \times 64$、$120\,\mu\mathrm{as}$ 网格上且总流量在 `zbl_jy` 的 $\pm 2\%$ 以内，保存为 `final-fixedI.fits`。
 2. 在扫描平均后的原生圆偏振数据上剔除短于 `uv_min`（$10^8\,\lambda = 100\,\mathrm{M}\lambda$）的同址基线，以 `final-fixedI.fits` 为模型，通过 `eh.selfcal(..., pol='I', method='both', ttype='direct', gain_tol=[0.02, 0.2])` 对全部在测台站（含 `PV`）求解**左右旋相等（$R = L$）的共享台站增益**。
 3. 将共享增益施加（`applycal`）到原生圆偏振可见度上，写出 `clean-gaincal-pol.uvfits`、`shared-gains.npz` 和 `polarization-input.json`。
 

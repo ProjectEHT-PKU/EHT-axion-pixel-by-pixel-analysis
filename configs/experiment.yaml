@@ -82,6 +82,7 @@ eht_imaging:  # observation input: Paper IV/VII method (fixed I, D-term solution
     100: [SR2_M87_2017_100_lo_hops_zbl-dtcal+selfcal.uvfits, 1987e2e25ed47b90dbc13a2216a131e25fbc5b6a2a807d009e81dc579f766937]
     101: [SR2_M87_2017_101_lo_hops_zbl-dtcal+selfcal.uvfits, 5cf936dce926b5b13a0f39065096da1f836ab52ca95fdfffef581057029e8d5b]
   gain_tol: [0.02, 0.2]          # shared-gain self-calibration tolerance (as in the official script)
+  zbl_jy: 0.50                   # compact zero-baseline flux density (Jy) matching 2023-D01-01 SR2 AA-AP flux
   fsys: 0.005                    # fractional systematic noise
   solve_sites: [AZ, LM, PV]      # D terms solved here
   fixed_sites: [AA, AP, SM, JC]  # already leakage-corrected in the HOPS products

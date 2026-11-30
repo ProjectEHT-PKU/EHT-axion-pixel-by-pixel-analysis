@@ -91,12 +91,13 @@ pixi run python -c "from eht_axion.experiment import read_experiment; read_exper
 
 ### `eht_imaging`
 
-注意：总强度重建所用的致密源零基线流量密度（`zbl = 0.60` Jy）固定在官方 EHT 成像脚本内部，不在 `configs/experiment.yaml` 中；偏振阶段使用阶段 `I` 图像的总流量 `fixed.total_flux()`。
+总强度重建所用的致密源零基线流量密度（`zbl_jy = 0.50` Jy）与 2023-D01-01 发布的 `SR2` 数据四天实测 `AA–AP` 中位致密流量（$0.4994\text{--}0.5000\,\mathrm{Jy}$）一致，并自动替换进官方 EHT 成像脚本；偏振阶段使用阶段 `I` 重建图像的总流量 `fixed.total_flux()`。
 
 | 键 | 当前取值 | 单位 | 物理含义与校验约束 | 读取位置 |
 |---|---|---|---|---|
 | `inputs` | `{95: [...], 96: [...], 100: [...], 101: [...]}` | – | 每天 HOPS 文件 `SR2_M87_2017_<day>_lo_hops_zbl-dtcal+selfcal.uvfits` 的 `[filename, sha256]` | `reconstruct.py`（核对 `$EHT_INPUT_ROOT/eht/` 中文件字节的 SHA-256） |
 | `gain_tol` | `[0.02, 0.2]` | – | 共享增益自校准 `selfcal` 的 `[lower, upper]` 相对增益容差 | `reconstruct.py`（`--stage I`） |
+| `zbl_jy` | `0.50` | $\mathrm{Jy}$ | 致密源零基线总流量密度（$> 0$），替换进 `official-I-120-direct.py` 并在 `final-fixedI.fits` 上校验 $\pm 2\%$ 容差 | `reconstruct.py`、`refine.py`、`sample.py` |
 | `fsys` | `0.005` | – | 按平方和加到 `RL`/`LR` 误差上的相对系统噪声（$> 0$） | `reconstruct.py`、`refine.py`、`sample.py` 中的 `add_fsys` |
 | `solve_sites` | `['AZ', 'LM', 'PV']` | – | 求解 D 项的台站列表（与 `fixed_sites` 互不相交） | `reconstruct.py`、`refine.py`、`sample.py` |
 | `fixed_sites` | `['AA', 'AP', 'SM', 'JC']` | – | 已在公开发布的 HOPS `uvfits` 中预先完成泄漏改正的台站 | `load_native` 元数据、`sample_dterms` |
