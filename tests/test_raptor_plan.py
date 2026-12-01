@@ -148,7 +148,8 @@ def test_truncated_and_missing_footer(inputs):
 
 @pytest.mark.parametrize("content,match", [
     ("alpha,r,R\n0.1,1,1\n", "headerless"), ("# comment\n0.1,1,1\n", "headerless"),
-    ("0.1,1,1,4\n0.1,2,2,4\n", "three columns"), ("0.1,1,1\n", "two rows"),
+    ("0.1,1,1,4,5\n0.1,2,2,4,5\n", "three or four columns"), ("0.1,1,1\n", "two rows"),
+    ("0.1,1,1,nan\n0.1,2,2,0.1\n", "finite"),
     ("0.1,1,nan\n0.1,2,2\n", "finite"), ("0.1,1,-1\n0.1,2,2\n", "R >= 0"),
     ("0.1,2,1\n0.1,1,2\n", "increasing"),
     ("0.1,1,1\n0.1,1,2\n", "increasing"),
@@ -161,6 +162,14 @@ def test_invalid_radial_tables(tmp_path, content, match):
     path.write_text(content)
     with pytest.raises(ValueError, match=match):
         validate_radial_table(path, [])
+
+
+def test_four_column_complex_radial_table_accepted(tmp_path):
+    path = tmp_path / "table4.csv"
+    path.write_text("0.1,1.0,0.0,0.0\n0.1,2.0,1.0,-0.25\n0.3,1.0,0.0,0.0\n0.3,2.0,1.0,-0.15\n")
+    meta = validate_radial_table(path, [0.1, 0.3])
+    assert meta["column_count"] == 4 and meta["has_phase"] is True
+    assert meta["alpha_count"] == 2 and meta["radius_count"] == 2
 
 
 def test_alpha_coverage(inputs):

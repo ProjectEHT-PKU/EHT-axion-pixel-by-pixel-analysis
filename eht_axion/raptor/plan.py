@@ -94,7 +94,7 @@ def read_snapshot_footer(path: Path, grid: dict, fluid_spin: float) -> dict:
 
 
 def validate_radial_table(path: Path, required_alphas) -> dict:
-    """Load one small headerless alpha,r,R table and mirror core grid checks.
+    """Load one small headerless alpha,r,R[,reg_phase] table and mirror core grid checks.
 
     CSV cannot establish its spin or normalization provenance. Spin is declared
     by the profile; amplitudes are validated but never rescaled or normalized.
@@ -104,10 +104,10 @@ def validate_radial_table(path: Path, required_alphas) -> dict:
         values = np.loadtxt(path, delimiter=",", comments=None, ndmin=2)
     except (ValueError, OSError) as exc:
         raise ValueError(f"Invalid headerless alpha,r,R CSV: {path}: {exc}") from exc
-    if values.ndim != 2 or values.shape[1] != 3 or values.shape[0] < 2:
-        raise ValueError(f"Radial CSV must have exactly three columns and at least two rows: {path}")
+    if values.ndim != 2 or values.shape[1] not in (3, 4) or values.shape[0] < 2:
+        raise ValueError(f"Radial CSV must have three or four columns and at least two rows: {path}")
     if not np.all(np.isfinite(values)) or np.any(values[:, 2] < 0):
-        raise ValueError(f"Radial CSV requires finite alpha,r,R with R >= 0: {path}")
+        raise ValueError(f"Radial CSV requires finite alpha,r,R[,reg_phase] with R >= 0: {path}")
     # Keep original row order: sorting would conceal a core-incompatible file.
     boundaries = np.r_[0, np.flatnonzero(np.diff(values[:, 0]) != 0) + 1, len(values)]
     lengths = np.diff(boundaries)
@@ -126,6 +126,7 @@ def validate_radial_table(path: Path, required_alphas) -> dict:
             raise ValueError(f"Radial CSV does not cover alpha={alpha}: {path}")
     return {
         "row_count": int(len(values)), "alpha_count": int(len(alphas)), "radius_count": nr,
+        "column_count": int(values.shape[1]), "has_phase": bool(values.shape[1] == 4),
         "alpha_min": float(alphas[0]), "alpha_max": float(alphas[-1]),
         "radius_min": float(radius[0]), "radius_max": float(radius[-1]),
         "amplitude_min": float(values[:, 2].min()), "amplitude_max": float(values[:, 2].max()),
