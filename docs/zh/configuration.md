@@ -160,6 +160,10 @@ pixi run python -c "from eht_axion.experiment import read_experiment; read_exper
 | `inference.exposure_hours` | `6.0` | $\mathrm{h}$ | $\operatorname{sinc}(\omega T / 2)$ 中的矩形曝光时长 $T \ge 0$ | `evpa_templates` |
 | `inference.day_gap_hours` | `24.0` | $\mathrm{h}$ | 日对内部两天的间隔 $\tau > 0$（$96 - 95$ 与 $101 - 100$） | `evpa_templates`、`paper.py` |
 | `inference.pair_separation_hours` | `120.0` | $\mathrm{h}$ | 两个日对中点之间的时间间隔 $t_2 - t_1 \ge 0$ | `evpa_templates` |
+| `modal.basis` | `mode9_cal_free` | – | 全有效亮环像素上的 9 维零均值正交径向–方位角基底（$B_9^\top\mathbf{1}=0$） | `modal.py`、`constraints.py` |
+| `modal.temporal_scheme` | `h3` | – | 多历元时间差分算子（`h3`：全部 3 个相邻差分；`h2`：2 个日对） | `modal.py`、`constraints.py` |
+| `modal.epoch_hours` | `[0.0, 24.0, 120.0, 144.0]` | $\mathrm{h}$ | 四个严格递增的观测历元中点时刻 | `modal.py` |
+| `modal.background_offsets_frames` | `[0, 3, 15, 18]` | 帧 | 匹配多历元间隔的原始 GRMHD 帧偏移（不做插值） | `modal.py`、`constraints.py` |
 
 ## 本机环境变量（`.env`）
 

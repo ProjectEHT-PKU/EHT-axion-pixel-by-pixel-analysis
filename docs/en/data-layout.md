@@ -123,11 +123,13 @@ CONSTRAINTS/                     stage analysis:constraints
                                  observations/1d/pair_covariances, background/2d/differences,
                                  cases/observed-cor-1d/log_likelihood
   constraints.csv                columns: data, mode, dimension, alpha, log10_c95, c95
+  constraints_modal.csv          dense 9-mode H3 table: data, alpha, b_alpha, c95,
+                                 log10_c95, ga_max_rad, delta_chi2_max
 PAPER/                           stage analysis:paper
   figures/<name>.pdf             radial_function, two_photon, signal_maps, template_maps, background,
                                  observational_uncertainty, data_vs_model, limits
   numbers.tex, numbers.json      quoted paper macros, unrounded values, and sources
-  table-limits.tex, table-chi2.tex
+  table-limits.tex, table-chi2.tex, table-modal-limits.tex
 ```
 
 **Indexing conventions in analysis products:**

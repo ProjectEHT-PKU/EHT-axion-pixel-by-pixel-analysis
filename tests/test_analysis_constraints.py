@@ -184,7 +184,7 @@ def test_native_east_feature_transpose_and_no_second_aperture_roll(tmp_path, mon
         ensemble, theory, config, products)
     assert cadences == [delivered]
     assert sigmas == {dim: dict(stokes=str(theory / 'background.npy'), cadence_hours=8.)
-                      for dim in ('1d', '2d')}
+                      for dim in ('1d', '2d', 'mode9_h3')}
     assert delivered.parent / 'generated.json' in background_inputs
     selected, daily, coords, _ = prepared['2d']
     np.testing.assert_array_equal(selected, [20 * 64 + 35])
@@ -294,3 +294,68 @@ def test_save_all_six_cases_and_zero_data_control(tmp_path, monkeypatch):
         np.testing.assert_array_equal(zero_data.pair_differences, np.zeros((2, 2)))
         assert np.any(np.array(obs.pair_differences) != 0)
         assert options.grmhd_sigma_degrees == np.rad2deg(.02 if dim == '1d' else .03)
+    assert 'ga_max_rad' in report['results']['observed-cor_fixed_background-1d']
+    assert 'b_alpha' in report['results']['observed-cor_fixed_background-1d']
+
+
+def test_save_results_runs_legacy_and_mode9_h3_together(tmp_path, monkeypatch):
+    config = driver.read_experiment()
+    data, centers = samples()
+    alphas = np.array([0.10, 0.30])
+    # Build synthetic 64x64 ring geometry with 60 dense pixels for mode9_h3.
+    rng = np.random.default_rng(123)
+    angles = np.linspace(0.0, 2.0 * np.pi, 20, endpoint=False)
+    radii = np.array([15.0, 22.0, 29.0])
+    rr, pp = np.meshgrid(radii, angles, indexing='ij')
+    coords_m9 = np.column_stack(((rr * np.sin(pp)).ravel(), (rr * np.cos(pp)).ravel()))
+    n_pix = len(coords_m9)
+    sel_m9 = np.arange(n_pix)
+    fid_m9 = 0.05 * rng.standard_normal((4, n_pix))
+    draws_m9 = [fid_m9[d][None, :] + 0.03 * rng.standard_normal((40, n_pix)) for d in range(4)]
+
+    # Synthetic background.npy with 40 frames (enough for offsets [0, 3, 15, 18] -> 22 windows).
+    n_frames = 40
+    bg_maps = np.ones((n_frames, 1, 64, 64, 4))
+    bg_theta = 0.05 * rng.standard_normal((n_frames, 64, 64))
+    bg_maps[:, 0, ..., 1] = np.cos(2 * bg_theta)
+    bg_maps[:, 0, ..., 2] = np.sin(2 * bg_theta)
+    bg_path = tmp_path / 'background.npy'
+    np.save(bg_path, bg_maps)
+
+    amp2 = {float(a): np.stack([np.full((64, 64), 0.3), np.zeros((64, 64))]) for a in alphas}
+    ph2 = {float(a): np.zeros((2, 64, 64)) for a in alphas}
+    products = {
+        '1d': (alphas, {}, {}, None),
+        '2d': (alphas, amp2, ph2, None),
+    }
+    prepared = {
+        '1d': (np.array([4, 14]), data, np.array([[1., 2.], [3., 4.]]), {'synthetic': True}),
+        '2d': (np.array([4, 14]), data, np.array([[1., 2.], [3., 4.]]), {'synthetic': True}),
+        'mode9_h3': (sel_m9, draws_m9, fid_m9, coords_m9, {'synthetic_modal': True}),
+    }
+    monkeypatch.setattr(
+        driver, 'calculate_observed',
+        lambda obs, amp, phase, *, alphas, dimension, mode, options: (
+            alphas, np.zeros(len(alphas)),
+            dict(couplings=[0.01, 1.0], log_likelihood=[[0.0, -2.0]] * len(alphas),
+                 posterior_density=[[1.0, 0.1]] * len(alphas), cdf=[[0.0, 1.0]] * len(alphas)),
+        ),
+    )
+    monkeypatch.setattr(
+        driver, 'selected_background',
+        lambda dim, selected, config, source: (0.02, dict(sigma_radians=0.02)),
+    )
+    sigmas = {dim: dict(stokes=str(bg_path), cadence_hours=8.0) for dim in ('1d', '2d', 'mode9_h3')}
+    report = driver.save_results(tmp_path, products, prepared, config, sigmas, {'resultant_min': 0.7})
+    assert 'mode9_h3' in report['supported_cases']
+    assert (tmp_path / 'constraints_modal.csv').is_file()
+    assert 'observed-mode9_h3' in report['results']
+    assert 'zero-data-mode9_h3' in report['results']
+    stored, records = read_results(tmp_path, ('observations', 'background', 'cases'))
+    assert records['observations']['mode9_h3']['dimension'] == 27
+    assert records['observations']['mode9_h3']['pixel_count'] == n_pix
+    assert records['background']['mode9_h3']['bg_eigenvalue_min'] > 0
+    m_case = records['cases']['observed-mode9_h3']
+    assert np.isfinite(m_case['null_chi2_dof'])
+    assert m_case['ga_max_rad'].shape == (2,)
+    assert stored['results']['observed-mode9_h3']['ga_max_rad'] == m_case['ga_max_rad'].tolist()

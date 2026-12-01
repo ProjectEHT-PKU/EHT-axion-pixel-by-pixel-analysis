@@ -1,7 +1,11 @@
 import numpy as np
 import pytest
 
-from eht_axion.analysis.posterior import normalized_posterior_cdf, posterior_upper_limit
+from eht_axion.analysis.posterior import (
+    model_independent_coupling_limit,
+    normalized_posterior_cdf,
+    posterior_upper_limit,
+)
 
 
 def test_log_uniform_constant_likelihood_is_uniform_in_log():
@@ -56,3 +60,13 @@ def test_quantile_handles_zero_density_plateaus():
 def test_posterior_shape_and_finite_guards(grid, logs):
     with pytest.raises(ValueError):
         normalized_posterior_cdf(grid, logs, prior="log-uniform")
+
+
+def test_uniform_prior_accepts_zero_and_model_independent_limit():
+    grid = np.linspace(0.0, 10.0, 10001)
+    # Exact Gaussian likelihood: ll(c) = -0.5 * (c / sigma)^2 with sigma = 2.0
+    ll = -0.5 * (grid / 2.0) ** 2
+    flat_ul = posterior_upper_limit(grid, ll, credibility=0.95, prior="uniform")
+    assert flat_ul == pytest.approx(2.0 * 1.9599639845, rel=1e-4)
+    mi = model_independent_coupling_limit(flat_ul, 0.5)
+    assert mi["ga_max_rad"] == pytest.approx(0.5 * flat_ul / (2.0 * np.pi))

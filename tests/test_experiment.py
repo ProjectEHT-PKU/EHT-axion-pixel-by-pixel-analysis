@@ -140,6 +140,10 @@ def test_unknown_section_and_field_rejected(config):
     (("analysis", "features", "sector_offset_degrees"), 10, "<= 9"),
     (("analysis", "features", "min_radius_rg"), 100.0, "inside the aperture"),
     (("analysis", "inference", "coupling_max"), 0.001, "coupling_max"),
+    (("analysis", "modal", "basis"), "bad_basis", "basis"),
+    (("analysis", "modal", "temporal_scheme"), "h4", "temporal_scheme"),
+    (("analysis", "modal", "epoch_hours"), [0.0, 24.0, 24.0, 144.0], "epoch_hours"),
+    (("analysis", "modal", "background_offsets_frames"), [1, 3, 15, 18], "background_offsets_frames"),
 ])
 def test_invalid_values_rejected(config, path, value, match):
     target = config

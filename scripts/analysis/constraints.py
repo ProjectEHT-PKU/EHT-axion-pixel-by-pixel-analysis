@@ -22,9 +22,18 @@ from eht_axion.environment import add_data_root_option, fill_defaults
 import numpy as np
 
 from eht_axion.analysis.likelihood import MODES, LimitOptions, calculate_observed
-from eht_axion.analysis.observations import (
-    DAYS, branch_risk, build_observations, covariance_diagnostics,
+from eht_axion.analysis.modal import (
+    calibration_free_basis,
+    diagonal_modal_background,
+    evaluate_modal_constraints,
+    project_modal_observations,
+    temporal_contrast_matrix,
 )
+from eht_axion.analysis.model import cloud_amplitude_scaling
+from eht_axion.analysis.observations import (
+    DAYS, branch_risk, build_observations, covariance_diagnostics, moments,
+)
+from eht_axion.analysis.posterior import model_independent_coupling_limit
 from eht_axion.analysis.results import write_results
 from eht_axion.analysis.expected_signal import load_expected_signal
 from eht_axion.eht.ensemble import map_evpa
@@ -92,8 +101,41 @@ def validate_expected_signal(root, config):
     return products, [manifest_path(root), path]
 
 
+def _legacy_extra_limits(alphas, c95_primary, config):
+    """Add cloud amplitude scaling b(alpha) and model-independent g_{a gamma gamma}*a_max (rad)."""
+    cloud = config['analysis']['cloud']
+    b_vals = [float(cloud_amplitude_scaling(float(x), **cloud)) for x in alphas]
+    ga_max = [model_independent_coupling_limit(float(c), b)['ga_max_rad']
+              for c, b in zip(c95_primary, b_vals)]
+    return dict(b_alpha=b_vals, ga_max_rad=ga_max)
+
+
+def selected_modal_background(selected, basis, contrast, config, source):
+    """Per-mode, per-time-block empirical diagonal GRMHD background variance on dense pixels."""
+    maps = np.load(source['stokes'], mmap_mode='r', allow_pickle=False)
+    n = config['shared']['image']['shape']
+    if maps.ndim != 5 or maps.shape[1:] != (1, n, n, 4):
+        raise ValueError('Background requires processed (time,1,N,N,4) no-axion data')
+    bg_evpa = np.empty((len(maps), len(selected)), dtype=float)
+    for t_idx, frame in enumerate(maps):
+        pixels = frame[0].reshape(-1, 4)[selected]
+        if np.any((pixels[:, 1] == 0) & (pixels[:, 2] == 0)):
+            raise ValueError('Undefined selected modal background EVPA')
+        theta = 0.5 * np.arctan2(pixels[:, 2], pixels[:, 1])
+        if not np.isfinite(theta).all():
+            raise ValueError('Nonfinite selected modal background EVPA')
+        bg_evpa[t_idx] = theta
+    modal = config['analysis']['modal']
+    bg = diagonal_modal_background(
+        bg_evpa, basis, contrast,
+        offsets_frames=modal['background_offsets_frames'],
+    )
+    record = dict(source, **bg, selected_indices=np.asarray(selected))
+    return bg['covariance'], record
+
+
 def save_results(out, products, prepared, config, sigmas, identity):
-    """Run all six dimension/mode cases, each with the zero-data control (same C, d = 0)."""
+    """Run all six legacy 1D/2D cases plus the dense 9-mode H3 track, each with zero-data controls."""
     results, table = {}, []
     sections = dict(observations={}, background={}, cases={})
     for dim in ('1d', '2d'):
@@ -127,8 +169,11 @@ def save_results(out, products, prepared, config, sigmas, identity):
                 diagnostic['observed_mean_definition'] = diagnostics['mean_definition']
                 key = f'{label}-{mode}-{dim}'
                 sections['cases'][key] = dict(diagnostic, log10_c95=cuts)
-                results[key] = dict(alphas=a.tolist(), c95=(10**cuts).tolist(),
-                                    log10_c95=cuts.tolist(), features=len(observed.selected_indices))
+                c95_vals = (10**cuts).tolist()
+                extra = _legacy_extra_limits(a, c95_vals, config)
+                results[key] = dict(alphas=a.tolist(), c95=c95_vals,
+                                    log10_c95=cuts.tolist(), features=len(observed.selected_indices),
+                                    **extra)
                 table.extend(dict(data=label, mode=mode, dimension=dim, alpha=float(x),
                                   log10_c95=float(y), c95=float(10**y)) for x, y in zip(a, cuts))
                 print(key, cuts, flush=True)
@@ -137,9 +182,80 @@ def save_results(out, products, prepared, config, sigmas, identity):
             'data', 'mode', 'dimension', 'alpha', 'log10_c95', 'c95'])
         writer.writeheader()
         writer.writerows(table)
+
+    modal_table = []
+    if 'mode9_h3' in prepared:
+        alpha, amp, phase, _ = products['2d']
+        dense_sel, dense_samples, dense_fid, dense_coords, dense_selection = prepared['mode9_h3']
+        daily_moments = [moments(v) for v in dense_samples]
+        good = np.logical_and.reduce([m[2] >= identity['resultant_min'] for m in daily_moments])
+        if int(good.sum()) <= 9:
+            raise ValueError('Not enough concentrated dense ring pixels (>9 required) for mode9_h3')
+        retained_indices = np.asarray(dense_sel)[good]
+        retained_coords = np.asarray(dense_coords)[good]
+        retained_samples = [np.asarray(v, dtype=float)[:, good] for v in dense_samples]
+        retained_fid = np.asarray(dense_fid, dtype=float)[:, good]
+        modal_cfg = config['analysis']['modal']
+        basis = calibration_free_basis(
+            retained_coords[:, 0], retained_coords[:, 1], basis=modal_cfg['basis'],
+        )
+        contrast = temporal_contrast_matrix(modal_cfg['temporal_scheme'])
+        modal_obs = project_modal_observations(retained_samples, retained_fid, basis, contrast)
+        bg_source = sigmas.get('mode9_h3', sigmas['2d'])
+        bg_cov, bg_record = selected_modal_background(
+            retained_indices, basis, contrast, config, bg_source,
+        )
+        sections['observations']['mode9_h3'] = dict(
+            modal_obs, selection=dense_selection, selected_indices=retained_indices,
+            coordinates=retained_coords, basis=basis, contrast=contrast,
+            resultant_min=float(identity['resultant_min']),
+        )
+        sections['background']['mode9_h3'] = bg_record
+        modal_options = options_from_config(config, 0.0)
+        for label, d_vec in (
+            ('observed', modal_obs['data_vector']),
+            ('zero-data', np.zeros_like(modal_obs['data_vector'])),
+        ):
+            m_res = evaluate_modal_constraints(
+                d_vec, modal_obs['obs_covariance'], bg_cov, amp, phase,
+                retained_indices, basis, contrast, alpha,
+                options=modal_options, modal_config=modal_cfg,
+            )
+            sections['cases'][f'{label}-mode9_h3'] = m_res
+            c_arr = np.asarray(m_res['c95'], dtype=float)
+            b_arr = np.asarray(m_res['b_alpha'], dtype=float)
+            ga_arr = np.asarray(m_res['ga_max_rad'], dtype=float)
+            results[f'{label}-mode9_h3'] = dict(
+                alphas=m_res['alphas'].tolist(),
+                c95=c_arr.tolist(),
+                log10_c95=m_res['log10_c95'].tolist(),
+                b_alpha=b_arr.tolist(),
+                ga_max_rad=ga_arr.tolist(),
+                features=int(modal_obs['dimension']),
+                pixels=int(modal_obs['pixel_count']),
+            )
+            for x, b_v, c_v, gm, dc2 in zip(
+                m_res['alphas'], b_arr, c_arr, ga_arr, m_res['delta_chi2_max']
+            ):
+                modal_table.append(dict(
+                    data=label, alpha=float(x), b_alpha=float(b_v),
+                    c95=float(c_v), log10_c95=float(np.log10(c_v)),
+                    ga_max_rad=float(gm), delta_chi2_max=float(dc2),
+                ))
+        with (out / 'constraints_modal.csv').open('w', newline='') as stream:
+            writer = csv.DictWriter(stream, fieldnames=[
+                'data', 'alpha', 'b_alpha', 'c95', 'log10_c95',
+                'ga_max_rad', 'delta_chi2_max',
+            ])
+            writer.writeheader()
+            writer.writerows(modal_table)
+
+    supported = [f'{mode}-{dim}' for dim in ('1d', '2d') for mode in MODES]
+    if 'mode9_h3' in prepared:
+        supported.append('mode9_h3')
     report = dict(identity, results=results,
-                  supported_cases=[f'{mode}-{dim}' for dim in ('1d', '2d') for mode in MODES],
-                  background_sigma_radians=sigmas,
+                  supported_cases=supported,
+                  background_sigma_radians={k: v for k, v in sigmas.items() if k in ('1d', '2d')},
                   credibility=config['analysis']['inference']['credibility'],
                   response_model_variance_included=False,
                   warnings=['D-draw scatter is working covariance, not calibrated measurement noise.',
@@ -334,6 +450,24 @@ def prepare_constraint_inputs(ensemble, expected, config, products):
                                   'expected signal: EVPA 0.5 arg sum W I (Q+iU); selection by draw means of '
                                   'sum W I and sum W I |P| / sum W I',
                 quadrature=geometry['aperturefit'], qu_rotation='none')))
+    # Dense 2D ring pixels (no pixel_stride thinning) for the 9-mode calibration-free H3 track.
+    dense_valid = products['2d'][3] & common
+    dense_selected = np.flatnonzero(dense_valid)
+    if len(dense_selected) > 9:
+        dr, dc = np.unravel_index(dense_selected, (n, n))
+        dn_r, dn_c = dc, dr
+        dense_values = [np.asarray(evpa_maps[:, dn_r, dn_c], dtype=float) for evpa_maps, _ in data]
+        dense_fid = np.stack([0.5 * np.angle(np.mean(np.exp(2j * arr), axis=0)) for arr in dense_values])
+        dense_coords = np.column_stack((east.ravel()[dense_selected], north.ravel()[dense_selected]))
+        prepared['mode9_h3'] = (dense_selected, dense_values, dense_fid, dense_coords, dict(
+            intensity_fraction=features['intensity_fraction'],
+            polarization_fraction=features['polarization_fraction'],
+            min_radius_rg=features['min_radius_rg'], pixel_stride=1,
+            basis=config['analysis']['modal']['basis'],
+            temporal_scheme=config['analysis']['modal']['temporal_scheme'],
+            coordinates='east/north uas (all valid bright-ring pixels)',
+            no_evpa_alignment=True,
+        ))
     stokes_path = expected / 'background.npy'
     require_declared_outputs(expected, [stokes_path])
     # Frame spacing from the GRMHD snapshot times recorded with the background image cube.
@@ -341,9 +475,10 @@ def prepare_constraint_inputs(ensemble, expected, config, products):
                if Path(p).name == 'stokes.npy' and Path(p).parent.name == 'background']
     cadence = input_cadence_hours(cube, config)
     background_inputs = [stokes_path, cube.parent / 'generated.json']
-    sigmas = {dim: dict(stokes=str(stokes_path), cadence_hours=cadence) for dim in ('1d', '2d')}
+    sigmas = {dim: dict(stokes=str(stokes_path), cadence_hours=cadence)
+              for dim in ('1d', '2d', 'mode9_h3')}
     return prepared, inputs, dict(stage=record['stage'], centering=CENTERING,
-        background_selection='pooled scalar on final selected features, no response variance'), \
+        background_selection='pooled scalar on legacy 1D/2D; empirical diagonal on dense mode9_h3'), \
         sigmas, background_inputs
 
 
@@ -360,8 +495,10 @@ def run(args):
                     scientific_profile=config,
                     resultant_min=features['resultant_min'], centering=CENTERING,
                     pixel_stride=features['pixel_stride'],
-                    ensemble=source_identity, covariance='D-draw population scatter; independent days',
-                    scope='credible constraints conditional on grid and prior; D-term scatter as covariance')
+                    ensemble=source_identity,
+                    covariance='D-draw population scatter (independent days); '
+                               'analytical independent-day 27x27 mode9_h3 contrast covariance',
+                    scope='Bayesian log-uniform credible constraints; legacy 1D/2D H2 + dense 9-mode H3')
     inputs += source_inputs + background_inputs
     with stage_directory(args.output_root.resolve(), 'analysis:constraints',
                          identity, inputs) as out:

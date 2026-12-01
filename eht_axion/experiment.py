@@ -54,7 +54,7 @@ SCHEMA = {
     "eht_imaging.refine.d_optimizer": {"ftol", "gtol", "maxiter", "maxcor", "maxls", "maxfun"},
     "eht_imaging.monte_carlo": {"initial_p_fraction", "gap_atol", "maxiter", "check_every", "time_limit",
                                 "retry_maxiter", "retry_time_limit"},
-    "analysis": {"rotation_degrees", "aperture", "features", "cloud", "background", "inference"},
+    "analysis": {"rotation_degrees", "aperture", "features", "cloud", "background", "inference", "modal"},
     "analysis.aperture": {"window_degrees", "radial_max_fraction"},
     "analysis.features": {"intensity_fraction", "polarization_fraction",
                           "min_radius_rg", "pixel_stride", "sector_spacing_degrees",
@@ -63,6 +63,7 @@ SCHEMA = {
     "analysis.background": {"lag_frames"},
     "analysis.inference": {"phase_count", "coupling_points", "coupling_min", "coupling_max", "prior",
                            "credibility", "exposure_hours", "day_gap_hours", "pair_separation_hours"},
+    "analysis.modal": {"basis", "temporal_scheme", "epoch_hours", "background_offsets_frames"},
 }
 EHT_DAYS = (95, 96, 100, 101)
 # The 1D observable uses one-degree aperture bins (an angle grid, not a parameter);
@@ -345,6 +346,22 @@ def _validate_analysis(config):
     _positive(inference["day_gap_hours"], "analysis.inference.day_gap_hours")
     for key in ("exposure_hours", "pair_separation_hours"):
         _number(inference[key], f"analysis.inference.{key}", low=0)
+    modal = _section(config, "analysis.modal")
+    _choice(modal["basis"], "analysis.modal.basis", ("mode9_cal_free",))
+    _choice(modal["temporal_scheme"], "analysis.modal.temporal_scheme", ("h3", "h2"))
+    epoch_hours = modal["epoch_hours"]
+    if (not isinstance(epoch_hours, list) or len(epoch_hours) != len(EHT_DAYS)
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in epoch_hours)
+            or any(a >= b for a, b in zip(epoch_hours, epoch_hours[1:]))):
+        raise ValueError("analysis.modal.epoch_hours must be 4 strictly increasing finite numbers")
+    offsets = modal["background_offsets_frames"]
+    if (not isinstance(offsets, list) or len(offsets) != len(EHT_DAYS)
+            or any(type(v) is not int or v < 0 for v in offsets)
+            or offsets[0] != 0
+            or any(a >= b for a, b in zip(offsets, offsets[1:]))):
+        raise ValueError(
+            "analysis.modal.background_offsets_frames must be 4 strictly increasing ints starting at 0"
+        )
     geometry = analysis_geometry(config)
     if not geometry["image_preprocess"]["final_fov"] <= config["raptor"]["camera_fov_rg"]:
         raise ValueError("shared.image.fov_uas exceeds the RAPTOR camera field")

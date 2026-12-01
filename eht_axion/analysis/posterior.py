@@ -1,4 +1,4 @@
-"""Posterior of the coupling c on a finite grid: normalized density/CDF and the upper limit."""
+"""Posterior and frequentist upper limits on coupling c, plus model-independent conversion."""
 
 from __future__ import annotations
 
@@ -21,25 +21,29 @@ def normalized_posterior_cdf(
 ) -> tuple[NDArray[np.floating], NDArray[np.floating]]:
     """Return normalized posterior density and CDF on an arbitrary grid.
 
-    ``prior='log-uniform'`` means p(g) proportional to 1/g.  Integration is
-    performed with trapezoids in g, so prior choice is explicit rather than an
+    ``prior='log-uniform'`` means p(g) proportional to 1/g and requires strictly
+    positive grid points; ``prior='uniform'`` allows a grid starting at 0.
+    Integration uses trapezoids in g, so prior choice is explicit rather than an
     accidental consequence of a logarithmic grid.
     """
     grid_array = np.asarray(grid, dtype=float)
     log_like = _validated_log_likelihood(log_likelihood)
     if grid_array.ndim != 1 or grid_array.size < 2 or log_like.shape != grid_array.shape:
         raise ValueError("grid and log_likelihood must be matching 1-D arrays")
-    if (not np.all(np.isfinite(grid_array)) or np.any(grid_array <= 0)
-            or np.any(np.diff(grid_array) <= 0)):
-        raise ValueError("grid must be finite, positive and strictly increasing")
-    if not np.any(np.isfinite(log_like)):
-        raise ValueError("posterior cannot be normalized from all -inf likelihoods")
     if prior == "log-uniform":
+        if (not np.all(np.isfinite(grid_array)) or np.any(grid_array <= 0)
+                or np.any(np.diff(grid_array) <= 0)):
+            raise ValueError("grid must be finite, positive and strictly increasing")
         log_prior = -np.log(grid_array)
     elif prior == "uniform":
+        if (not np.all(np.isfinite(grid_array)) or np.any(grid_array < 0)
+                or np.any(np.diff(grid_array) <= 0)):
+            raise ValueError("grid must be finite, nonnegative and strictly increasing")
         log_prior = np.zeros_like(grid_array)
     else:
         raise ValueError("prior must be 'uniform' or 'log-uniform'")
+    if not np.any(np.isfinite(log_like)):
+        raise ValueError("posterior cannot be normalized from all -inf likelihoods")
     log_density = log_like + log_prior
     density = np.exp(log_density - np.max(log_density))
     increments = np.diff(grid_array) * (density[:-1] + density[1:]) / 2
@@ -81,3 +85,21 @@ def posterior_upper_limit(
     denominator = d0 + np.sqrt(discriminant)
     fraction = 0.0 if local == 0 else 2 * local / denominator
     return float(grid_array[lower] + width * np.clip(fraction, 0, 1))
+
+
+def model_independent_coupling_limit(c_limit: float, b_alpha: float) -> dict[str, float | str]:
+    """Convert a conditional limit on c = 2*pi*g_{a gamma gamma}*f_a into g_{a gamma gamma}*a_max (rad).
+
+    In the paper Lagrangian L = -1/2 g_{a gamma gamma} a F F_tilde, peak EVPA rotation is
+    g_{a gamma gamma} * a_max = b(alpha) * c / (2*pi) radians (independent of f_a and of the
+    superradiance saturation model b(alpha)).
+    """
+    for name, value in (("c_limit", c_limit), ("b_alpha", b_alpha)):
+        if (isinstance(value, (bool, np.bool_)) or not np.isscalar(value)
+                or not np.isfinite(value) or value <= 0):
+            raise ValueError(f"{name} must be a positive finite scalar")
+    ga_max = float(b_alpha * c_limit / (2.0 * np.pi))
+    return {
+        "ga_max_rad": ga_max,
+        "convention": "L = -1/2 g_{a gamma gamma} a F F_tilde (g_{a gamma gamma}*a_max = b*c/(2*pi) rad)",
+    }

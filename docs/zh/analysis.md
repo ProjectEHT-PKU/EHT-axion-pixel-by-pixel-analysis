@@ -130,6 +130,14 @@ $$
 
 `normalized_posterior_cdf`（`eht_axion/analysis/posterior.py`）将似然 $L(c)$ 乘以先验密度 $\pi(c) \propto 1/c$（`log-uniform` 对数均匀先验；`uniform` 则为常数），对 $c$ 采用梯形法则数值积分归一化后验密度；`posterior_upper_limit` 在 `credibility = 0.95` 处对该分段线性后验密度的累积分布函数（cumulative distribution function, CDF）求解析逆，得到 95 % 可信上限 $c_{95}$。每种维度与协方差组合都同时在真实观测差值（`observed`）和**零数据对照**（zero-data control，固定相同特征与协方差并令 $d_1 = d_2 = 0$，标记为 `zero-data`）上运行。
 
+### 致密 9 模免定标 `H3` 分析轨道（`eht_axion/analysis/modal.py`）
+
+在完整保留传统 `1D` 与 `2D`（`H2`）轨道（供与历史论文直接对比）的同时，`scripts/analysis/constraints.py` 并行评估致密亮环免定标 `mode9_h3` 轨道：
+- **9 模免定标空间基底**：保留亮环上全部有效且集中的像素（不做 `pixel_stride` 稀疏抽样），将 9 个去均值径向–方位角光滑函数 $\{\cos\varphi, \sin\varphi, \cos 2\varphi, \sin 2\varphi, r, r\cos\varphi, r\sin\varphi, r\cos 2\varphi, r\sin 2\varphi\}$ 经 QR 正交化为 $B_9$（满足 $B_9^\top B_9 = I_9$ 且 $B_9^\top \mathbf{1} = \mathbf{0}$），对任意逐日全局 EVPA 定标漂移与静态外部法拉第旋转屏严格免疫。
+- **`H3` 三差分独立日观测协方差**：在全部 3 个相邻日间差分（`Apr 6-5`、`Apr 10-6`、`Apr 11-10`，共 $27$ 维）上，由各日圆均值 EVPA 构造观测向量，并由各日独立 1000 抽样（先相对当日圆均值解缠绕再投影，避免分支跳变）解析组装精确块三对角协方差 $C_{\mathrm{obs}} = (H_3 \otimes I_9)\,\mathrm{blkdiag}(C_{95}, C_{96}, C_{100}, C_{101})\,(H_3 \otimes I_9)^\top$。
+- **逐模态/逐时间块经验对角 GRMHD 背景**：基于原始多历元帧偏移 `[0, 3, 15, 18]` 计算 27 维 `H3` 滑窗投影，直接取每一维的经验样本方差构成对角阵 $C_{\mathrm{bg}} = \operatorname{diag}(\operatorname{Var}(W))$，简洁自然地反映不同空间模态与 1 天/4 天时间跨度的湍流方差差异，零额外超参数。
+- **统一的 `log-uniform` 后验与模型无关上限**：采用与原 PRL 1D/2D 轨道完全一致的 `log-uniform` 贝叶斯 95% 上限 $c_{95}$，并同步换算不依赖超辐射饱和模型 $b(\alpha)$ 的直接观测量上限 $g_{a\gamma\gamma}\,a_{\max} = b(\alpha)\,c_{95}/(2\pi)$（$\mathcal{L}_{\mathrm{int}} = -\frac{1}{2}g_{a\gamma\gamma}\,a\,F\tilde{F}$），写入 `constraints_modal.csv` 与 `table-modal-limits.tex`。
+
 ## 论文输出（`scripts/analysis/paper.py`）
 
 `scripts/analysis/paper.py` 在不做任何重新拟合的前提下，将论文所需的全部流水线资产汇总到阶段 `analysis:paper`：

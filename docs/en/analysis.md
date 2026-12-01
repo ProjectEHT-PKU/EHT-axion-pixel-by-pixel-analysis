@@ -130,6 +130,14 @@ $$
 
 `normalized_posterior_cdf` (`eht_axion/analysis/posterior.py`) multiplies $L(c)$ by $\pi(c) \propto 1/c$ (`log-uniform`, or constant for `uniform`), integrates with the trapezoidal rule in $c$, and `posterior_upper_limit` inverts the cumulative distribution of that piecewise-linear density analytically at `credibility = 0.95` to obtain $c_{95}$. Every dimension/mode pair is evaluated both on the observed differences (`observed`) and on a **zero-data control** ($d_1 = d_2 = 0$ with identical features and covariances, `zero-data`).
 
+### Dense 9-mode calibration-free `H3` track (`eht_axion/analysis/modal.py`)
+
+Alongside the legacy `1D` and `2D` (`H2`) tracks (retained for direct comparison with earlier results), `scripts/analysis/constraints.py` evaluates the dense-ring calibration-free `mode9_h3` track in parallel:
+- **Calibration-free 9-mode spatial basis**: retains all valid, concentrated bright-ring pixels (no `pixel_stride` thinning) and orthonormalizes the 9 centered radial–azimuthal functions $\{\cos\varphi, \sin\varphi, \cos 2\varphi, \sin 2\varphi, r, r\cos\varphi, r\sin\varphi, r\cos 2\varphi, r\sin 2\varphi\}$ via QR into $B_9$ ($B_9^\top B_9 = I_9$, $B_9^\top \mathbf{1} = \mathbf{0}$), giving exact invariance to arbitrary per-day global EVPA offsets and static external Faraday screens.
+- **`H3` three-difference independent-day observational covariance**: projects all 3 adjacent differences (`Apr 6-5`, `Apr 10-6`, `Apr 11-10`; $27$ components) from each day's circular-mean EVPA map, and assembles the exact analytical block-tridiagonal $C_{\mathrm{obs}} = (H_3 \otimes I_9)\,\mathrm{blkdiag}(C_{95}, C_{96}, C_{100}, C_{101})\,(H_3 \otimes I_9)^\top$ from the independent per-day MC ensembles (unwrapped around each day's circular mean so global offsets never induce branch-cut artifacts).
+- **Per-mode, per-time-block empirical diagonal GRMHD background**: evaluates the 27-component `H3` projection on multi-epoch GRMHD windows with raw frame offsets `[0, 3, 15, 18]` and sets $C_{\mathrm{bg}} = \operatorname{diag}(\operatorname{Var}(W))$ (directly capturing both mode amplitudes and the larger 4-day vs 1-day turbulence variance without shrinkage or extra hyperparameters).
+- **Consistent `log-uniform` inference and model-independent limits**: uses the same Bayesian `log-uniform` prior on $c$ as the legacy PRL 1D/2D track, paired with the superradiance-model-independent observable limit $g_{a\gamma\gamma}\,a_{\max} = b(\alpha)\,c_{95}/(2\pi)$ ($\mathcal{L}_{\mathrm{int}} = -\frac{1}{2}g_{a\gamma\gamma}\,a\,F\tilde{F}$) in `constraints_modal.csv` and `table-modal-limits.tex`.
+
 ## Paper outputs (`scripts/analysis/paper.py`)
 
 `scripts/analysis/paper.py` collects all manuscript assets into stage `analysis:paper` without refitting anything:

@@ -821,6 +821,114 @@ def add_two_emitter(numbers, figures):
     )
 
 
+def add_modal_summary(numbers, info, background, cases, results):
+    """Export dense 9-mode calibration-free H3 diagnostics and model-independent limits."""
+    del background  # empirical diagonal background diagnostics live in report.json
+    m_obs = info["mode9_h3"]
+    m_case = cases["observed-mode9_h3"]
+    numbers.add(
+        "NumModeNinePixels",
+        str(int(m_obs["pixel_count"])),
+        int(m_obs["pixel_count"]),
+        "report.json observations/mode9_h3/pixel_count",
+        "dense bright-ring pixels projected onto the 9-mode calibration-free basis",
+    )
+    numbers.add(
+        "NumModeNineComponents",
+        str(int(m_obs["dimension"])),
+        int(m_obs["dimension"]),
+        "report.json observations/mode9_h3/dimension",
+        "length of the 9-mode H3 data vector (3 adjacent differences x 9 modes)",
+    )
+    numbers.add(
+        "NumModeNineNullChiSq",
+        f"{float(m_case['null_chi2']):.2f}",
+        float(m_case["null_chi2"]),
+        "report.json cases/observed-mode9_h3/null_chi2",
+        "null hypothesis chi^2 of the 9-mode H3 fit",
+    )
+    numbers.add(
+        "NumModeNineNullChiSqDof",
+        f"{float(m_case['null_chi2_dof']):.3f}",
+        float(m_case["null_chi2_dof"]),
+        "report.json cases/observed-mode9_h3/null_chi2_dof",
+        "reduced null hypothesis chi^2/N of the 9-mode H3 fit",
+    )
+    m_res = results["observed-mode9_h3"]
+    leg_2d = results.get("observed-cor_fixed_background-2d", {})
+    for idx, alpha in enumerate(m_res["alphas"]):
+        aw = alpha_word(alpha)
+        c_val = float(m_res["c95"][idx])
+        ga_max = float(m_res["ga_max_rad"][idx])
+        numbers.add(
+            f"NumLimitModeNine{aw}",
+            sig(c_val, 3),
+            c_val,
+            "report.json results observed-mode9_h3",
+            f"9-mode H3 log-uniform 95% upper limit on c at alpha={alpha:.2f}",
+        )
+        numbers.add(
+            f"NumLimitModeNineGaMax{aw}",
+            sci(ga_max, 2),
+            ga_max,
+            "report.json results observed-mode9_h3 ga_max_rad",
+            f"9-mode H3 model-independent g_agamma*a_max (rad) at alpha={alpha:.2f} (math mode)",
+        )
+        if "ga_max_rad" in leg_2d:
+            ga_2d = float(leg_2d["ga_max_rad"][idx])
+            numbers.add(
+                f"NumLimitTwoDCorBgGaMax{aw}",
+                sci(ga_2d, 2),
+                ga_2d,
+                "report.json results observed-cor_fixed_background-2d ga_max_rad",
+                f"2D cor+bg model-independent g_agamma*a_max (rad) at alpha={alpha:.2f} (math mode)",
+            )
+
+
+def table_modal_limits(results):
+    m_obs = results["observed-mode9_h3"]
+    m_zero = results.get("zero-data-mode9_h3")
+    leg_2d = results.get("observed-cor_fixed_background-2d", {})
+    has_2d_ga = "ga_max_rad" in leg_2d
+    if has_2d_ga:
+        lines = [
+            r"\begin{tabular}{c cc cc}",
+            r"\hline",
+            r" & \multicolumn{2}{c}{2D pixels (cor+bg)} & \multicolumn{2}{c}{9-mode H3 (cal-free)} \\",
+            r"$\alpha$ & $c_{95}$ & $g_{a\gamma\gamma} a_{\max}$ [rad] & "
+            r"$c_{95}$ & $g_{a\gamma\gamma} a_{\max}$ [rad] \\",
+            r"\hline",
+        ]
+        for idx, alpha in enumerate(m_obs["alphas"]):
+            row = [
+                f"{alpha:.2f}",
+                sig(leg_2d["c95"][idx], 3),
+                f"${sci(leg_2d['ga_max_rad'][idx], 2)}$",
+                sig(m_obs["c95"][idx], 3),
+                f"${sci(m_obs['ga_max_rad'][idx], 2)}$",
+            ]
+            lines.append(" & ".join(row) + r" \\")
+    else:
+        lines = [
+            r"\begin{tabular}{c ccc}",
+            r"\hline",
+            r"$\alpha$ & $c_{95}$ (obs) & $c_{95}$ (zero-data) & "
+            r"$g_{a\gamma\gamma} a_{\max}$ [rad] \\",
+            r"\hline",
+        ]
+        for idx, alpha in enumerate(m_obs["alphas"]):
+            z_val = sig(m_zero["c95"][idx], 3) if m_zero is not None else "--"
+            row = [
+                f"{alpha:.2f}",
+                sig(m_obs["c95"][idx], 3),
+                z_val,
+                f"${sci(m_obs['ga_max_rad'][idx], 2)}$",
+            ]
+            lines.append(" & ".join(row) + r" \\")
+    lines += [r"\hline", r"\end{tabular}"]
+    return "\n".join(lines) + "\n"
+
+
 # ----------------------------------------------------------------------------- tables
 def table_limits(results, features):
     alphas = results["observed-std-1d"]["alphas"]
@@ -1008,6 +1116,9 @@ def run(args):
     add_limits(numbers, report["results"])
     add_chi2(numbers, rows)
     add_two_emitter(numbers, figures)
+    has_modal = "mode9_h3" in info and "observed-mode9_h3" in records["cases"]
+    if has_modal:
+        add_modal_summary(numbers, info, background, records["cases"], report["results"])
 
     # Unmasked background: every sector / pixel with a defined EVPA in all frames.
     operator = theory_aperture_operator(config)
@@ -1111,6 +1222,8 @@ def run(args):
         (out / "numbers.json").write_text(json.dumps(numbers.json(), indent=2, allow_nan=False) + "\n")
         (out / "table-limits.tex").write_text(table_limits(report["results"], features))
         (out / "table-chi2.tex").write_text(table_chi2(rows))
+        if has_modal:
+            (out / "table-modal-limits.tex").write_text(table_modal_limits(report["results"]))
     print(f"PAPER OUTPUT {destination}: {len(numbers.items)} numbers, {len(figures.FIGURES)} figures")
     return destination
 

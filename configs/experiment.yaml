@@ -163,3 +163,8 @@ analysis:  # combines both inputs: from simulated images and EHT ensembles to li
     exposure_hours: 6.0
     day_gap_hours: 24.0
     pair_separation_hours: 120.0
+  modal:                         # dense 9-mode calibration-free H3 + empirical diagonal GRMHD background
+    basis: mode9_cal_free        # 9 orthonormal zero-mean radial-azimuthal modes on all valid ring pixels
+    temporal_scheme: h3          # all 3 adjacent differences: Apr 6-5, Apr 10-6, Apr 11-10 (27 dims)
+    epoch_hours: [0.0, 24.0, 120.0, 144.0]    # 4 observing epoch midpoints (hours from day 95)
+    background_offsets_frames: [0, 3, 15, 18] # raw GRMHD frame offsets matching 1d / 4d / 1d cadence

@@ -160,6 +160,10 @@ The compact zero-baseline flux density (`zbl_jy = 0.50` Jy) matches the 2023-D01
 | `inference.exposure_hours` | `6.0` | $\mathrm{h}$ | Rectangular exposure duration $T \ge 0$ in $\operatorname{sinc}(\omega T / 2)$ | `evpa_templates` |
 | `inference.day_gap_hours` | `24.0` | $\mathrm{h}$ | Intra-pair day separation $\tau > 0$ ($96 - 95$ and $101 - 100$) | `evpa_templates`, `paper.py` |
 | `inference.pair_separation_hours` | `120.0` | $\mathrm{h}$ | Separation $t_2 - t_1 \ge 0$ between the two pair midpoints | `evpa_templates` |
+| `modal.basis` | `mode9_cal_free` | – | Zero-mean orthonormal radial–azimuthal basis on all valid bright-ring pixels ($B_9^\top\mathbf{1}=0$) | `modal.py`, `constraints.py` |
+| `modal.temporal_scheme` | `h3` | – | Multi-epoch temporal contrast (`h3`: all 3 adjacent differences; `h2`: 2 day pairs) | `modal.py`, `constraints.py` |
+| `modal.epoch_hours` | `[0.0, 24.0, 120.0, 144.0]` | $\mathrm{h}$ | Four strictly increasing observing epoch midpoints | `modal.py` |
+| `modal.background_offsets_frames` | `[0, 3, 15, 18]` | frames | Raw GRMHD frame offsets matching the multi-epoch cadence (no interpolation) | `modal.py`, `constraints.py` |
 
 ## Machine environment variables (`.env`)
 

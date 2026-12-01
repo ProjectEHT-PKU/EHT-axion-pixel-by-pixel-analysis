@@ -168,6 +168,27 @@ def data_root(tmp_path):
             for data in ("observed", "zero-data"):
                 c95 = list(np.geomspace(100, 0.1, len(alphas)) * (1.5 if data == "observed" else 1))
                 results[f"{data}-{m}-{d}"] = dict(alphas=alphas, c95=c95, log10_c95=list(np.log10(c95)))
+    b_vals = [0.03 * (a / 0.05) ** 1.75 for a in alphas]
+    for data in ("observed", "zero-data"):
+        c95_2d = results[f"{data}-cor_fixed_background-2d"]["c95"]
+        results[f"{data}-cor_fixed_background-2d"]["ga_max_rad"] = [
+            float(b * c / (2.0 * np.pi)) for b, c in zip(b_vals, c95_2d)
+        ]
+    sections["observations"]["mode9_h3"] = dict(pixel_count=529, dimension=27)
+    sections["background"]["mode9_h3"] = dict(bg_eigenvalue_min=0.01)
+    sections["cases"]["observed-mode9_h3"] = dict(null_chi2=27.02, null_chi2_dof=1.001)
+    c_m9 = [float(x) for x in np.geomspace(60.0, 0.35, len(alphas))]
+    results["observed-mode9_h3"] = dict(
+        alphas=alphas, c95=c_m9, log10_c95=[float(np.log10(v)) for v in c_m9],
+        b_alpha=b_vals,
+        ga_max_rad=[float(b * c / (2.0 * np.pi)) for b, c in zip(b_vals, c_m9)],
+    )
+    results["zero-data-mode9_h3"] = dict(
+        alphas=alphas, c95=[0.8 * v for v in c_m9],
+        log10_c95=[float(np.log10(0.8 * v)) for v in c_m9],
+        b_alpha=b_vals,
+        ga_max_rad=[float(b * 0.8 * c / (2.0 * np.pi)) for b, c in zip(b_vals, c_m9)],
+    )
     stage(root / "analysis/constraints", "analysis:constraints", {
         "report.json": lambda path: write_results(
             path.parent, dict(scientific_profile=config, results=results), sections),
@@ -288,6 +309,11 @@ def test_run_writes_one_complete_paper_directory(data_root, pinned_checkout):
     assert not any(name.startswith(("NumGridCheck", "NumPriorCheck", "NumCovCheck")) for name in lookup)
     assert lookup["NumSnapshots"] == "141" and lookup["NumSpanTg"] == "140"
     assert lookup["NumCloudBAlphaThirty"] == "0.69"
+    assert lookup["NumModeNinePixels"] == "529"
+    assert lookup["NumModeNineNullChiSqDof"] == "1.001"
+    assert "NumLimitModeNineAlphaTen" in lookup and "NumLimitModeNineGaMaxAlphaTen" in lookup
+    assert "NumLimitTwoDCorBgGaMaxAlphaTen" in lookup
+    assert (out / "table-modal-limits.tex").read_text().startswith(r"\begin{tabular}")
     assert values["NumWindowRadiusRg"]["source"] == paper.AXION_SOURCE
     assert (out / "table-limits.tex").read_text().startswith(r"\begin{tabular}")
     assert r"\multicolumn{3}{c}{5 sectors}" in (out / "table-limits.tex").read_text()
