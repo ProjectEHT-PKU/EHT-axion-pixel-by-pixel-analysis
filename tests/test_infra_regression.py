@@ -120,3 +120,22 @@ def test_provenance_rejects_dangling_symlink_and_incomplete_input_stage(tmp_path
         with provenance.stage_directory(dest, "test:symlink", {"k": 1}, ()) as out:
             (out / "data.txt").write_text("ok")
             (out / "dangling").symlink_to(tmp_path / "nonexistent")
+
+
+def test_source_closure_allows_relocated_transitive_inputs(tmp_path):
+    stage = tmp_path / "remote_stage"
+    stage.mkdir()
+    (stage / "data.txt").write_text("ok")
+    remote_ancestor = "/nonexistent-remote-host/upstream/input.dat"
+    (stage / "manifest.json").write_text(json.dumps({
+        "stage": "test:remote",
+        "complete": True,
+        "inputs": [remote_ancestor],
+        "outputs": [{"path": "data.txt", "bytes": 2}],
+    }))
+    closure = set(provenance.source_closure([stage / "manifest.json"]))
+    assert (stage / "manifest.json").resolve() in closure
+    assert (stage / "data.txt").resolve() in closure
+    assert Path(remote_ancestor) in closure
+    with pytest.raises(FileNotFoundError):
+        list(provenance.source_closure([tmp_path / "missing_direct_input"]))

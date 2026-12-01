@@ -163,19 +163,29 @@ def require_declared_outputs(directory, paths):
 
 
 def source_closure(paths):
-    """Every file the given inputs were made from (through upstream manifests)."""
-    pending, seen = list(paths), set()
+    """Every file the given inputs were made from (through upstream manifests).
+
+    Direct inputs and declared stage outputs must exist locally; transitive upstream
+    input paths recorded inside completed manifests created on another host or mount
+    are yielded non-strictly when absent locally so verified stages remain portable.
+    """
+    pending, seen = [(p, True) for p in paths], set()
     while pending:
-        path = Path(pending.pop()).resolve(strict=True)
+        raw, required = pending.pop()
+        raw_path = Path(raw)
+        if required or raw_path.exists():
+            path = raw_path.resolve(strict=True)
+        else:
+            path = raw_path.absolute()
         if path in seen:
             continue
         seen.add(path)
         yield path
-        if path.name == "manifest.json":
+        if path.name == "manifest.json" and path.is_file():
             record = json.loads(path.read_text())
             if is_stage_manifest(record):
-                pending.extend(record["inputs"])
-                pending.extend(path.parent / entry["path"] for entry in record["outputs"])
+                pending.extend((item, False) for item in record["inputs"])
+                pending.extend((path.parent / entry["path"], True) for entry in record["outputs"])
 
 
 def contained_path(root, relative):
