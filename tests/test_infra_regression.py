@@ -1,4 +1,4 @@
-"""Regression tests for Commit 1 engineering/infrastructure fixes (C7, C6, outputs, provenance, paper.sig)."""
+"""Regression tests for infrastructure, provenance, CPU/memory affinity, and number formatting."""
 from __future__ import annotations
 
 import json
