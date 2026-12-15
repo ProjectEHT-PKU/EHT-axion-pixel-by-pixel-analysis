@@ -1,15 +1,23 @@
-"""Dense 2D 9-mode calibration-free H3 analysis with empirical diagonal GRMHD background.
+"""Dense 2D calibration-free H3 modal analysis with bandlimited bases and GRMHD backgrounds.
 
-Implements the simplified calibration-free modal track alongside the legacy 1D/2D H2 track:
-  1. 9 orthonormal zero-mean radial-azimuthal modes B_9 (B_9^T 1 = 0, B_9^T B_9 = I_9)
-     evaluated on all valid concentrated bright-ring pixels (no pixel-stride thinning),
-     giving exact invariance to arbitrary per-day global EVPA calibration offsets and
-     static external Faraday rotation screens.
-  2. H3 three-difference temporal operator (Apr 6-5, Apr 10-6, Apr 11-10; 27 dimensions)
-     with exact analytical independent-day block covariance C_obs = H diag(C_d) H^T from
-     per-day circular-mean EVPA differences and MC draw scatter.
-  3. Per-mode, per-time-block empirical diagonal GRMHD background variance C_bg = diag(Var(W))
-     estimated directly from multi-epoch windows in the no-axion GRMHD background cube.
+Implements the calibration-free modal track alongside the legacy 1D/2D H2 track:
+  1. Orthonormal zero-mean spatial bases B (B^T 1 = 0, B^T B = I_M) on all valid concentrated
+     bright-ring pixels (no pixel-stride thinning), giving exact invariance to arbitrary
+     per-day global EVPA calibration offsets and static external Faraday rotation screens:
+       - ``slepian_cal_free`` (primary): 2D Landau-Pollak-Slepian bandlimited eigenbasis
+         maximizing Fourier energy inside the EHT Earth baseline disk ||u|| <= u_max.
+       - ``beam_cal_free`` (control): Gaussian restoring-beam kernel eigenbasis matched to
+         shared.image.blur_fwhm_uas.
+       - ``mode9_cal_free`` (reference): 9 orthonormal low-order radial-azimuthal modes.
+  2. H3 three-difference temporal operator (Apr 6-5, Apr 10-6, Apr 11-10) with exact
+     analytical independent-day block covariance C_obs = H diag(C_d) H^T from per-day
+     circular-mean EVPA differences and MC draw scatter.
+  3. Astrophysical GRMHD background covariance C_bg estimated directly from the no-axion
+     GRMHD background cube:
+       - ``matern52`` (primary): stationary isotropic 4-parameter Matern-5/2 coordinate-
+         distance kernel fitted per unique lag via Frobenius projection and projected as
+         B^T K_lag B (strictly O(r)-rotation invariant and cross-dimensionally consistent).
+       - ``diagonal`` (reference): per-mode, per-time-block empirical diagonal variance.
   4. Same Bayesian log-uniform posterior upper limit c_95 as the legacy PRL pipeline, paired
      with the superradiance-model-independent observable limit g_{a gamma gamma}*a_max = b*c/(2*pi)
      in the paper Lagrangian convention L = -1/2 g_{a gamma gamma} a F F_tilde.
@@ -22,7 +30,8 @@ from typing import Mapping
 import numpy as np
 from numpy.typing import NDArray
 from scipy.linalg import cho_factor, cho_solve
-from scipy.special import logsumexp
+from scipy.optimize import minimize_scalar
+from scipy.special import j1, logsumexp
 from scipy.stats import chi2
 
 from ..evpa import circular_difference
@@ -30,6 +39,10 @@ from ..physics import omega
 from .likelihood import LimitOptions
 from .model import cloud_amplitude_scaling, interpolate_fit_parameters
 from .posterior import model_independent_coupling_limit, posterior_upper_limit
+
+_UAS_TO_RAD = float(np.deg2rad(1.0 / (3600.0 * 1e6)))
+_FWHM_TO_SIGMA = float(1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0))))
+_SQRT5 = float(np.sqrt(5.0))
 
 
 def _contrast_pairs(contrast: NDArray[np.floating]) -> list[tuple[int, int]]:
@@ -74,20 +87,187 @@ def temporal_contrast_matrix(temporal_scheme: str) -> NDArray[np.floating]:
     raise ValueError("temporal_scheme must be 'h3' or 'h2'")
 
 
+def _validate_coordinates(
+    east_uas: NDArray[np.floating],
+    north_uas: NDArray[np.floating],
+) -> tuple[NDArray[np.floating], NDArray[np.floating]]:
+    east = np.asarray(east_uas, dtype=float)
+    north = np.asarray(north_uas, dtype=float)
+    if (east.ndim != 1 or north.ndim != 1 or east.size != north.size or east.size < 2
+            or not np.all(np.isfinite(east)) or not np.all(np.isfinite(north))):
+        raise ValueError("east_uas and north_uas must be matching finite 1-D arrays with >= 2 pixels")
+    return east, north
+
+
+def _pairwise_distance_uas(
+    east_uas: NDArray[np.floating],
+    north_uas: NDArray[np.floating],
+) -> NDArray[np.floating]:
+    east, north = _validate_coordinates(east_uas, north_uas)
+    return np.hypot(east[:, None] - east[None, :], north[:, None] - north[None, :])
+
+
+def _fix_column_signs(matrix: NDArray[np.floating]) -> NDArray[np.floating]:
+    """Deterministic eigenvector sign convention: largest-magnitude element per column is positive."""
+    out = np.asarray(matrix, dtype=float).copy()
+    if out.ndim != 2 or out.shape[0] == 0:
+        return out
+    idx = np.argmax(np.abs(out), axis=0)
+    vals = out[idx, np.arange(out.shape[1])]
+    signs = np.where(vals < 0.0, -1.0, 1.0)
+    return out * signs[None, :]
+
+
+def zero_mean_subspace(n_pix: int) -> NDArray[np.floating]:
+    """Return an orthonormal (n_pix, n_pix - 1) basis Q for the zero-mean subspace 1^T Q = 0."""
+    n = int(n_pix)
+    if n < 2:
+        raise ValueError("zero_mean_subspace requires n_pix >= 2")
+    u0 = np.full(n, 1.0 / np.sqrt(n), dtype=float)
+    e0 = np.zeros(n, dtype=float)
+    e0[0] = 1.0
+    v = u0 - e0
+    # Householder reflector mapping u0 <-> e0; columns 1..n-1 span u0^perp exactly.
+    q_full = np.eye(n, dtype=float) - 2.0 * np.outer(v, v) / float(np.dot(v, v))
+    return q_full[:, 1:]
+
+
+def slepian_concentration_operator(
+    east_uas: NDArray[np.floating],
+    north_uas: NDArray[np.floating],
+    *,
+    pixel_size_uas: float,
+    u_max_glambda: float,
+) -> NDArray[np.floating]:
+    """Exact discrete 2D Landau-Pollak-Slepian Bessel J_1 operator for ||u|| <= u_max."""
+    dx_uas = float(pixel_size_uas)
+    u_max_gl = float(u_max_glambda)
+    if not np.isfinite(dx_uas) or dx_uas <= 0.0:
+        raise ValueError("pixel_size_uas must be finite and positive")
+    if not np.isfinite(u_max_gl) or u_max_gl <= 0.0:
+        raise ValueError("u_max_glambda must be finite and positive")
+    dist_rad = _pairwise_distance_uas(east_uas, north_uas) * _UAS_TO_RAD
+    dx_rad = dx_uas * _UAS_TO_RAD
+    u_max = u_max_gl * 1e9
+    with np.errstate(divide="ignore", invalid="ignore"):
+        op = (dx_rad ** 2) * (u_max * j1(2.0 * np.pi * u_max * dist_rad) / dist_rad)
+    diag_val = (dx_rad ** 2) * np.pi * (u_max ** 2)
+    op = np.where(dist_rad == 0.0, diag_val, op)
+    return 0.5 * (op + op.T)
+
+
+def beam_kernel_operator(
+    east_uas: NDArray[np.floating],
+    north_uas: NDArray[np.floating],
+    *,
+    beam_fwhm_uas: float,
+) -> NDArray[np.floating]:
+    """Gaussian restoring-beam kernel matrix G_ij = exp(-d_ij^2 / (2 sigma_beam^2))."""
+    fwhm = float(beam_fwhm_uas)
+    if not np.isfinite(fwhm) or fwhm <= 0.0:
+        raise ValueError("beam_fwhm_uas must be finite and positive")
+    sigma_uas = fwhm * _FWHM_TO_SIGMA
+    dist_uas = _pairwise_distance_uas(east_uas, north_uas)
+    op = np.exp(-0.5 * (dist_uas / sigma_uas) ** 2)
+    return 0.5 * (op + op.T)
+
+
+def slepian_basis_with_spectrum(
+    east_uas: NDArray[np.floating],
+    north_uas: NDArray[np.floating],
+    *,
+    mode_count: int,
+    pixel_size_uas: float,
+    u_max_glambda: float,
+) -> dict:
+    """Compute the top-r zero-mean 2D Slepian eigenbasis and full in-band energy spectrum."""
+    east, north = _validate_coordinates(east_uas, north_uas)
+    n_pix = east.size
+    r = int(mode_count)
+    if r < 1 or r >= n_pix:
+        raise ValueError(f"mode_count must satisfy 1 <= mode_count < n_pix ({n_pix}), got {r}")
+    op = slepian_concentration_operator(
+        east, north, pixel_size_uas=pixel_size_uas, u_max_glambda=u_max_glambda,
+    )
+    q_sub = zero_mean_subspace(n_pix)
+    op_sub = q_sub.T @ op @ q_sub
+    op_sub = 0.5 * (op_sub + op_sub.T)
+    eigvals, eigvecs = np.linalg.eigh(op_sub)
+    eigvals = eigvals[::-1]
+    eigvecs = eigvecs[:, ::-1]
+    basis = _fix_column_signs(q_sub @ eigvecs[:, :r])
+    return {
+        "basis": basis,
+        "eigenvalues": eigvals,
+        "shannon_number": float(np.trace(op)),
+        "demeaned_shannon_number": float(np.trace(op_sub)),
+        "mode_count": r,
+        "pixel_size_uas": float(pixel_size_uas),
+        "u_max_glambda": float(u_max_glambda),
+        "cutoff_eigenvalue": float(eigvals[r - 1]),
+    }
+
+
+def beam_basis_with_spectrum(
+    east_uas: NDArray[np.floating],
+    north_uas: NDArray[np.floating],
+    *,
+    mode_count: int,
+    beam_fwhm_uas: float,
+) -> dict:
+    """Compute the top-r zero-mean Gaussian beam kernel eigenbasis and spectrum."""
+    east, north = _validate_coordinates(east_uas, north_uas)
+    n_pix = east.size
+    r = int(mode_count)
+    if r < 1 or r >= n_pix:
+        raise ValueError(f"mode_count must satisfy 1 <= mode_count < n_pix ({n_pix}), got {r}")
+    op = beam_kernel_operator(east, north, beam_fwhm_uas=beam_fwhm_uas)
+    q_sub = zero_mean_subspace(n_pix)
+    op_sub = q_sub.T @ op @ q_sub
+    op_sub = 0.5 * (op_sub + op_sub.T)
+    eigvals, eigvecs = np.linalg.eigh(op_sub)
+    eigvals = eigvals[::-1]
+    eigvecs = eigvecs[:, ::-1]
+    basis = _fix_column_signs(q_sub @ eigvecs[:, :r])
+    return {
+        "basis": basis,
+        "eigenvalues": eigvals,
+        "mode_count": r,
+        "beam_fwhm_uas": float(beam_fwhm_uas),
+        "beam_sigma_uas": float(beam_fwhm_uas) * _FWHM_TO_SIGMA,
+        "cutoff_eigenvalue": float(eigvals[r - 1]),
+    }
+
+
 def calibration_free_basis(
     east_uas: NDArray[np.floating],
     north_uas: NDArray[np.floating],
     *,
     basis: str,
+    mode_count: int | None = None,
+    pixel_size_uas: float | None = None,
+    u_max_glambda: float | None = None,
+    beam_fwhm_uas: float | None = None,
 ) -> NDArray[np.floating]:
     """Construct orthonormal zero-mean spatial basis B (N_pix, M) with B^T B = I and B^T 1 = 0."""
+    east, north = _validate_coordinates(east_uas, north_uas)
+    if basis == "slepian_cal_free":
+        if mode_count is None or pixel_size_uas is None or u_max_glambda is None:
+            raise ValueError("slepian_cal_free requires mode_count, pixel_size_uas, and u_max_glambda")
+        return slepian_basis_with_spectrum(
+            east, north, mode_count=mode_count,
+            pixel_size_uas=pixel_size_uas, u_max_glambda=u_max_glambda,
+        )["basis"]
+    if basis == "beam_cal_free":
+        if mode_count is None or beam_fwhm_uas is None:
+            raise ValueError("beam_cal_free requires mode_count and beam_fwhm_uas")
+        return beam_basis_with_spectrum(
+            east, north, mode_count=mode_count, beam_fwhm_uas=beam_fwhm_uas,
+        )["basis"]
     if basis != "mode9_cal_free":
         raise ValueError(f"Unsupported modal basis: {basis}")
-    east = np.asarray(east_uas, dtype=float)
-    north = np.asarray(north_uas, dtype=float)
-    if (east.ndim != 1 or north.ndim != 1 or east.size != north.size
-            or not np.all(np.isfinite(east)) or not np.all(np.isfinite(north))):
-        raise ValueError("east_uas and north_uas must be matching finite 1-D arrays")
+    if mode_count is not None and int(mode_count) != 9:
+        raise ValueError("mode9_cal_free always uses mode_count=9")
     if east.size <= 9:
         raise ValueError("mode9_cal_free requires strictly more than 9 valid ring pixels")
     r = np.hypot(east, north)
@@ -236,6 +416,188 @@ def diagonal_modal_background(
         "window_count": int(n_win),
         "bg_eigenvalue_min": float(np.min(diag_var)),
         "bg_condition_number": float(np.max(diag_var) / np.min(diag_var)),
+    }
+
+
+def matern52_correlation(
+    distance_uas: NDArray[np.floating] | float,
+    ell_uas: float,
+) -> NDArray[np.floating]:
+    """Stationary isotropic Matern-5/2 correlation kernel K_1(d / ell)."""
+    ell = float(ell_uas)
+    if not np.isfinite(ell) or ell <= 0.0:
+        raise ValueError("ell_uas must be finite and positive")
+    dist = np.asarray(distance_uas, dtype=float)
+    x = (_SQRT5 / ell) * dist
+    return (1.0 + x + (x * x) / 3.0) * np.exp(-x)
+
+
+def matern52_kernel(
+    east_uas: NDArray[np.floating],
+    north_uas: NDArray[np.floating],
+    *,
+    sigma_radians: float,
+    ell_uas: float,
+) -> NDArray[np.floating]:
+    """Coordinate-space Matern-5/2 pixel covariance K_ij = sigma^2 * K_1(d_ij / ell)."""
+    sigma = float(sigma_radians)
+    if not np.isfinite(sigma) or sigma <= 0.0:
+        raise ValueError("sigma_radians must be finite and positive")
+    dist_uas = _pairwise_distance_uas(east_uas, north_uas)
+    kernel = (sigma ** 2) * matern52_correlation(dist_uas, ell_uas)
+    return 0.5 * (kernel + kernel.T)
+
+
+def fit_matern52_kernel(
+    differences: NDArray[np.floating],
+    east_uas: NDArray[np.floating],
+    north_uas: NDArray[np.floating],
+    *,
+    ell_bounds_uas: tuple[float, float] | None = None,
+) -> dict:
+    """Fit a 2-parameter stationary isotropic Matern-5/2 covariance kernel via Frobenius projection.
+
+    Minimizes ||sigma^2 K_1(d / ell) - C_emp||_F^2 over all pixel pairs, where C_emp is the
+    centered population empirical covariance of ``differences`` (shape ``(n_samples, N_pix)``).
+    For any candidate ``ell``, the optimal ``sigma^2(ell) = <K_1, C_emp>_F / ||K_1||_F^2`` is
+    exact in closed form, reducing the fit to a deterministic 1-D bounded optimization in log(ell).
+    """
+    diffs = np.asarray(differences, dtype=float)
+    east, north = _validate_coordinates(east_uas, north_uas)
+    if diffs.ndim != 2 or diffs.shape[0] < 2 or diffs.shape[1] != east.size or not np.all(np.isfinite(diffs)):
+        raise ValueError("differences must be a finite 2-D array (n_samples >= 2, N_pix)")
+
+    centered = diffs - diffs.mean(axis=0, keepdims=True)
+    c_emp = (centered.T @ centered) / float(centered.shape[0])
+    dist_uas = _pairwise_distance_uas(east, north)
+    pos_dist = dist_uas[dist_uas > 0.0]
+    if pos_dist.size == 0:
+        raise ValueError("fit_matern52_kernel requires distinct pixel coordinates")
+    if ell_bounds_uas is None:
+        lo = 0.25 * float(np.min(pos_dist))
+        hi = 5.0 * float(np.max(pos_dist))
+    else:
+        lo, hi = float(ell_bounds_uas[0]), float(ell_bounds_uas[1])
+    if not (np.isfinite(lo) and np.isfinite(hi) and 0.0 < lo < hi):
+        raise ValueError("ell_bounds_uas must be finite positive (low, high) with low < high")
+    c_norm_sq = float(np.sum(c_emp * c_emp))
+    if c_norm_sq <= 0.0:
+        raise ValueError("empirical difference covariance is identically zero")
+
+    def _objective(log_ell: float) -> float:
+        ell = float(np.exp(log_ell))
+        k1 = matern52_correlation(dist_uas, ell)
+        num = float(np.sum(k1 * c_emp))
+        den = float(np.sum(k1 * k1))
+        if num <= 0.0 or den <= 0.0:
+            return 0.0
+        return -(num * num) / den
+
+    opt = minimize_scalar(_objective, bounds=(np.log(lo), np.log(hi)), method="bounded")
+    ell_fit = float(np.exp(opt.x))
+    k1_fit = matern52_correlation(dist_uas, ell_fit)
+    num_fit = float(np.sum(k1_fit * c_emp))
+    den_fit = float(np.sum(k1_fit * k1_fit))
+    if num_fit <= 0.0 or den_fit <= 0.0:
+        raise ValueError("failed to fit positive Matern-5/2 variance")
+    sigma_sq = num_fit / den_fit
+    sigma_rad = float(np.sqrt(sigma_sq))
+    kernel = sigma_sq * k1_fit
+    kernel = 0.5 * (kernel + kernel.T)
+    frobenius_r2 = float((num_fit * num_fit) / (den_fit * c_norm_sq))
+    return {
+        "kernel": kernel,
+        "sigma_radians": sigma_rad,
+        "sigma_degrees": float(np.rad2deg(sigma_rad)),
+        "ell_uas": ell_fit,
+        "frobenius_r2": frobenius_r2,
+        "sample_count": int(diffs.shape[0]),
+    }
+
+
+def matern52_modal_background(
+    background_evpa: NDArray[np.floating],
+    east_uas: NDArray[np.floating],
+    north_uas: NDArray[np.floating],
+    basis: NDArray[np.floating],
+    contrast: NDArray[np.floating],
+    *,
+    offsets_frames: list[int] | tuple[int, ...],
+) -> dict:
+    """Estimate stationary isotropic Matern-5/2 GRMHD background covariance projected onto ``basis``.
+
+    Groups temporal contrast blocks by their physical frame lag ``offsets[b] - offsets[a]``,
+    fits one 2-parameter coordinate-space Matern-5/2 kernel ``K_lag`` per unique lag across all
+    ``n_frames - lag`` pairs, and projects ``B^T K_lag B`` into each time block of the block-
+    diagonal background covariance. This preserves strict O(r) orthogonal rotation invariance
+    within any fixed subspace and marginal consistency across truncation ranks.
+    """
+    bg = np.asarray(background_evpa, dtype=float)
+    east, north = _validate_coordinates(east_uas, north_uas)
+    basis_arr = np.asarray(basis, dtype=float)
+    if bg.ndim != 2 or not np.all(np.isfinite(bg)):
+        raise ValueError("background_evpa must be a finite 2-D array (n_frames, N_pix)")
+    if bg.shape[1] != east.size:
+        raise ValueError("background_evpa pixel count differs from coordinates")
+    if basis_arr.ndim != 2 or basis_arr.shape[0] != east.size or basis_arr.shape[1] < 1:
+        raise ValueError("basis must be a 2-D array (N_pix, M) matching pixel coordinates")
+
+    n_frames = bg.shape[0]
+    n_modes = basis_arr.shape[1]
+    pairs = _contrast_pairs(contrast)
+    n_contrasts = len(pairs)
+    total_dim = n_contrasts * n_modes
+    offsets = [int(v) for v in offsets_frames]
+    if len(offsets) != 4 or offsets[0] != 0 or any(a >= b for a, b in zip(offsets, offsets[1:])):
+        raise ValueError("offsets_frames must be 4 strictly increasing ints starting at 0")
+
+    block_lags = [offsets[b] - offsets[a] for a, b in pairs]
+    unique_lags = sorted(set(block_lags))
+    if max(unique_lags) >= n_frames - 1:
+        raise ValueError("not enough GRMHD background frames for the requested multi-epoch lags")
+
+    lag_fits: dict[int, dict] = {}
+    projected_blocks: dict[int, NDArray[np.floating]] = {}
+    for lag in unique_lags:
+        diffs = circular_difference(bg[lag:], bg[:-lag])
+        fit = fit_matern52_kernel(diffs, east, north)
+        lag_fits[lag] = {
+            "lag_frames": int(lag),
+            "sigma_radians": fit["sigma_radians"],
+            "sigma_degrees": fit["sigma_degrees"],
+            "ell_uas": fit["ell_uas"],
+            "frobenius_r2": fit["frobenius_r2"],
+            "sample_count": fit["sample_count"],
+        }
+        proj = basis_arr.T @ fit["kernel"] @ basis_arr
+        projected_blocks[lag] = 0.5 * (proj + proj.T)
+
+    c_bg = np.zeros((total_dim, total_dim), dtype=float)
+    block_mean_std = []
+    block_sigma_rad = []
+    block_ell_uas = []
+    for idx, lag in enumerate(block_lags):
+        blk = projected_blocks[lag]
+        c_bg[idx * n_modes:(idx + 1) * n_modes, idx * n_modes:(idx + 1) * n_modes] = blk
+        block_mean_std.append(float(np.sqrt(np.mean(np.diag(blk)))))
+        block_sigma_rad.append(lag_fits[lag]["sigma_radians"])
+        block_ell_uas.append(lag_fits[lag]["ell_uas"])
+
+    c_bg = 0.5 * (c_bg + c_bg.T)
+    _validate_spd(c_bg, "matern52 modal bg_covariance", total_dim)
+    eigs = np.linalg.eigvalsh(c_bg)
+    return {
+        "covariance": c_bg,
+        "method": "stationary isotropic Matern-5/2 coordinate-distance kernel (Frobenius fit per unique lag)",
+        "block_lags": block_lags,
+        "block_sigma_radians": block_sigma_rad,
+        "block_sigma_degrees": [float(np.rad2deg(s)) for s in block_sigma_rad],
+        "block_ell_uas": block_ell_uas,
+        "block_mean_std_radians": block_mean_std,
+        "lag_parameters": {str(lag): lag_fits[lag] for lag in unique_lags},
+        "offsets_frames": offsets,
+        "bg_eigenvalue_min": float(eigs[0]),
+        "bg_condition_number": float(eigs[-1] / eigs[0]),
     }
 
 

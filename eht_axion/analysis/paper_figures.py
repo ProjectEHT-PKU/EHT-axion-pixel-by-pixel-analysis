@@ -49,6 +49,7 @@ FIGURES = (
     "observational_uncertainty",
     "data_vs_model",
     "limits",
+    "bandlimited_closure",
 )
 
 
@@ -424,3 +425,82 @@ def limits(out, results, features):
         frameon=False,
     )
     save(fig, out, "limits")
+
+
+def bandlimited_closure(out, modal_curves, slepian_spectrum, mode_count, demeaned_shannon, u_max_glambda):
+    """Bandlimited 2D Slepian/Beam + Matérn-5/2 H3 limits, sensitivity, and Slepian spectrum.
+
+    modal_curves[(data, track)] = (alphas, c95) for track in {'slepian_h3', 'beam_h3', 'mode9_h3'}.
+    """
+    fig, axes = plt.subplots(1, 3, figsize=(9.6, 3.15), layout="constrained")
+    track_specs = (
+        ("slepian_h3", f"Slepian r={mode_count} (M52)", COLORS[0], "-", "o"),
+        ("beam_h3", f"Beam r={mode_count} (M52)", COLORS[2], "--", "^"),
+        ("mode9_h3", "9-mode H3 (diag ref)", ".15", ":", "s"),
+    )
+
+    # Panel (a): Observed & zero-data c95
+    ax = axes[0]
+    for track, label, color, ls, mk in track_specs:
+        if ("observed", track) not in modal_curves:
+            continue
+        alphas, c95_obs = modal_curves[("observed", track)]
+        ax.plot(alphas, c95_obs, color=color, linestyle=ls, marker=mk, markersize=3.5, label=label)
+        if ("zero-data", track) in modal_curves:
+            _, c95_zero = modal_curves[("zero-data", track)]
+            ax.plot(alphas, c95_zero, color=color, linestyle=ls, alpha=0.45, linewidth=0.9)
+    ax.set(yscale="log", xlabel=r"$\alpha$", ylabel=r"$c_{95}$ (dimensionless)", title="(a) Calibration-free H3 limits")
+    ax.set_xticks([0.1, 0.2, 0.3, 0.4])
+    grid(ax)
+    ax.legend(loc="upper right", frameon=False, fontsize=7.5)
+
+    # Panel (b): Ratio relative to primary slepian_h3
+    ax = axes[1]
+    ref_alphas, ref_obs = modal_curves[("observed", "slepian_h3")]
+    ref_obs = np.asarray(ref_obs, dtype=float)
+    ax.axhspan(0.90, 1.10, color=COLORS[0], alpha=0.10, label="±10% band")
+    ax.axhline(1.0, color=COLORS[0], linewidth=1.0, alpha=0.7)
+    for track, label, color, ls, mk in track_specs:
+        if ("observed", track) not in modal_curves:
+            continue
+        alphas, c95_obs = modal_curves[("observed", track)]
+        ax.plot(
+            alphas,
+            np.asarray(c95_obs, dtype=float) / ref_obs,
+            color=color,
+            linestyle=ls,
+            marker=mk,
+            markersize=3.5,
+            label=label,
+        )
+    ax.set(
+        ylim=(0.75, 1.25),
+        xlabel=r"$\alpha$",
+        ylabel=r"$c_{95} / c_{95}^{\mathrm{Slepian}}$",
+        title="(b) Basis & kernel consistency",
+    )
+    ax.set_xticks([0.1, 0.2, 0.3, 0.4])
+    grid(ax)
+
+    # Panel (c): Exact 2D Slepian in-band energy spectrum
+    ax = axes[2]
+    ev = np.asarray(slepian_spectrum, dtype=float)
+    k_max = min(30, ev.size)
+    ks = np.arange(1, k_max + 1)
+    ax.axvspan(0.5, 7.5, color=COLORS[2], alpha=0.09)
+    ax.axvspan(7.5, 15.5, color=COLORS[1], alpha=0.10)
+    if k_max > 15:
+        ax.axvspan(15.5, k_max + 0.5, color="#cc3311", alpha=0.07)
+    ax.plot(ks, ev[:k_max], "o-", color=COLORS[0], markersize=3.2, linewidth=1.3)
+    ax.axvline(float(demeaned_shannon), color=".2", linestyle=":", linewidth=1.1, label=f"$N_S={demeaned_shannon:.2f}$")
+    ax.axvline(float(mode_count), color=COLORS[0], linestyle="--", linewidth=1.2, label=f"$r={mode_count}$")
+    ax.set(
+        xlim=(0.5, k_max + 0.5),
+        ylim=(-0.03, 1.05),
+        xlabel="Slepian eigenmode $k$",
+        ylabel=rf"In-band energy $\lambda_k$ ($|u| \leq {u_max_glambda:.1f}\,\mathrm{{G}}\lambda$)",
+        title="(c) 2D Slepian concentration spectrum",
+    )
+    grid(ax)
+    ax.legend(loc="upper right", frameon=False, fontsize=7.5)
+    save(fig, out, "bandlimited_closure")

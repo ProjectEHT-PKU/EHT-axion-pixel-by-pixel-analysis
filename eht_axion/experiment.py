@@ -63,7 +63,10 @@ SCHEMA = {
     "analysis.background": {"lag_frames"},
     "analysis.inference": {"phase_count", "coupling_points", "coupling_min", "coupling_max", "prior",
                            "credibility", "exposure_hours", "day_gap_hours", "pair_separation_hours"},
-    "analysis.modal": {"basis", "temporal_scheme", "epoch_hours", "background_offsets_frames"},
+    "analysis.modal": {
+        "basis", "mode_count", "u_max_glambda", "background_model",
+        "temporal_scheme", "epoch_hours", "background_offsets_frames",
+    },
 }
 EHT_DAYS = (95, 96, 100, 101)
 # The 1D observable uses one-degree aperture bins (an angle grid, not a parameter);
@@ -347,7 +350,16 @@ def _validate_analysis(config):
     for key in ("exposure_hours", "pair_separation_hours"):
         _number(inference[key], f"analysis.inference.{key}", low=0)
     modal = _section(config, "analysis.modal")
-    _choice(modal["basis"], "analysis.modal.basis", ("mode9_cal_free",))
+    basis_choice = _choice(
+        modal["basis"],
+        "analysis.modal.basis",
+        ("slepian_cal_free", "beam_cal_free", "mode9_cal_free"),
+    )
+    mode_count = _integer(modal["mode_count"], "analysis.modal.mode_count", low=1)
+    if basis_choice == "mode9_cal_free" and mode_count != 9:
+        raise ValueError("analysis.modal.mode_count must be 9 when basis is mode9_cal_free")
+    _positive(modal["u_max_glambda"], "analysis.modal.u_max_glambda")
+    _choice(modal["background_model"], "analysis.modal.background_model", ("matern52", "diagonal"))
     _choice(modal["temporal_scheme"], "analysis.modal.temporal_scheme", ("h3", "h2"))
     epoch_hours = modal["epoch_hours"]
     if (not isinstance(epoch_hours, list) or len(epoch_hours) != len(EHT_DAYS)

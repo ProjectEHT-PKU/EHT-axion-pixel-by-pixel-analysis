@@ -174,21 +174,39 @@ def data_root(tmp_path):
         results[f"{data}-cor_fixed_background-2d"]["ga_max_rad"] = [
             float(b * c / (2.0 * np.pi)) for b, c in zip(b_vals, c95_2d)
         ]
+    sections["observations"]["slepian_h3"] = dict(
+        pixel_count=518, mode_count=11, dimension=33,
+        shannon_number=9.26, demeaned_shannon_number=8.45, u_max_glambda=8.3,
+        eigenvalues=np.geomspace(0.97, 0.002, 30),
+    )
+    sections["background"]["slepian_h3"] = dict(
+        bg_eigenvalue_min=0.01,
+        lag_parameters={
+            "3": dict(lag_frames=3, sigma_degrees=2.43, ell_uas=7.66),
+            "12": dict(lag_frames=12, sigma_degrees=7.22, ell_uas=8.81),
+        },
+    )
+    sections["cases"]["observed-slepian_h3"] = dict(null_chi2=33.33, null_chi2_dof=1.010)
+    sections["observations"]["beam_h3"] = dict(pixel_count=518, mode_count=11, dimension=33)
+    sections["background"]["beam_h3"] = dict(bg_eigenvalue_min=0.01)
+    sections["cases"]["observed-beam_h3"] = dict(null_chi2=33.30, null_chi2_dof=1.009)
     sections["observations"]["mode9_h3"] = dict(pixel_count=529, dimension=27)
     sections["background"]["mode9_h3"] = dict(bg_eigenvalue_min=0.01)
     sections["cases"]["observed-mode9_h3"] = dict(null_chi2=27.02, null_chi2_dof=1.001)
     c_m9 = [float(x) for x in np.geomspace(60.0, 0.35, len(alphas))]
-    results["observed-mode9_h3"] = dict(
-        alphas=alphas, c95=c_m9, log10_c95=[float(np.log10(v)) for v in c_m9],
-        b_alpha=b_vals,
-        ga_max_rad=[float(b * c / (2.0 * np.pi)) for b, c in zip(b_vals, c_m9)],
-    )
-    results["zero-data-mode9_h3"] = dict(
-        alphas=alphas, c95=[0.8 * v for v in c_m9],
-        log10_c95=[float(np.log10(0.8 * v)) for v in c_m9],
-        b_alpha=b_vals,
-        ga_max_rad=[float(b * 0.8 * c / (2.0 * np.pi)) for b, c in zip(b_vals, c_m9)],
-    )
+    for track, scale in (("slepian_h3", 0.98), ("beam_h3", 0.95), ("mode9_h3", 1.0)):
+        c_t = [scale * v for v in c_m9]
+        results[f"observed-{track}"] = dict(
+            alphas=alphas, c95=c_t, log10_c95=[float(np.log10(v)) for v in c_t],
+            b_alpha=b_vals,
+            ga_max_rad=[float(b * c / (2.0 * np.pi)) for b, c in zip(b_vals, c_t)],
+        )
+        results[f"zero-data-{track}"] = dict(
+            alphas=alphas, c95=[0.8 * v for v in c_t],
+            log10_c95=[float(np.log10(0.8 * v)) for v in c_t],
+            b_alpha=b_vals,
+            ga_max_rad=[float(b * 0.8 * c / (2.0 * np.pi)) for b, c in zip(b_vals, c_t)],
+        )
     stage(root / "analysis/constraints", "analysis:constraints", {
         "report.json": lambda path: write_results(
             path.parent, dict(scientific_profile=config, results=results), sections),
@@ -309,6 +327,11 @@ def test_run_writes_one_complete_paper_directory(data_root, pinned_checkout):
     assert not any(name.startswith(("NumGridCheck", "NumPriorCheck", "NumCovCheck")) for name in lookup)
     assert lookup["NumSnapshots"] == "141" and lookup["NumSpanTg"] == "140"
     assert lookup["NumCloudBAlphaThirty"] == "0.69"
+    assert lookup["NumSlepianPixels"] == "518" and lookup["NumSlepianModes"] == "11"
+    assert lookup["NumSlepianShannon"] == "8.45" and lookup["NumSlepianNullChiSqDof"] == "1.010"
+    assert lookup["NumMaternEllShortUas"] == "7.66" and lookup["NumMaternEllLongUas"] == "8.81"
+    assert "NumLimitSlepianAlphaTen" in lookup and "NumLimitSlepianGaMaxAlphaTen" in lookup
+    assert "NumLimitBeamAlphaTen" in lookup
     assert lookup["NumModeNinePixels"] == "529"
     assert lookup["NumModeNineNullChiSqDof"] == "1.001"
     assert "NumLimitModeNineAlphaTen" in lookup and "NumLimitModeNineGaMaxAlphaTen" in lookup

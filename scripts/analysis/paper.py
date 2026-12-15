@@ -822,70 +822,217 @@ def add_two_emitter(numbers, figures):
 
 
 def add_modal_summary(numbers, info, background, cases, results):
-    """Export dense 9-mode calibration-free H3 diagnostics and model-independent limits."""
-    del background  # empirical diagonal background diagnostics live in report.json
-    m_obs = info["mode9_h3"]
-    m_case = cases["observed-mode9_h3"]
-    numbers.add(
-        "NumModeNinePixels",
-        str(int(m_obs["pixel_count"])),
-        int(m_obs["pixel_count"]),
-        "report.json observations/mode9_h3/pixel_count",
-        "dense bright-ring pixels projected onto the 9-mode calibration-free basis",
-    )
-    numbers.add(
-        "NumModeNineComponents",
-        str(int(m_obs["dimension"])),
-        int(m_obs["dimension"]),
-        "report.json observations/mode9_h3/dimension",
-        "length of the 9-mode H3 data vector (3 adjacent differences x 9 modes)",
-    )
-    numbers.add(
-        "NumModeNineNullChiSq",
-        f"{float(m_case['null_chi2']):.2f}",
-        float(m_case["null_chi2"]),
-        "report.json cases/observed-mode9_h3/null_chi2",
-        "null hypothesis chi^2 of the 9-mode H3 fit",
-    )
-    numbers.add(
-        "NumModeNineNullChiSqDof",
-        f"{float(m_case['null_chi2_dof']):.3f}",
-        float(m_case["null_chi2_dof"]),
-        "report.json cases/observed-mode9_h3/null_chi2_dof",
-        "reduced null hypothesis chi^2/N of the 9-mode H3 fit",
-    )
-    m_res = results["observed-mode9_h3"]
-    leg_2d = results.get("observed-cor_fixed_background-2d", {})
-    for idx, alpha in enumerate(m_res["alphas"]):
-        aw = alpha_word(alpha)
-        c_val = float(m_res["c95"][idx])
-        ga_max = float(m_res["ga_max_rad"][idx])
+    """Export dense calibration-free H3 diagnostics and limits (primary slepian_h3, beam_h3, mode9_h3)."""
+    if "slepian_h3" in info and "observed-slepian_h3" in cases:
+        s_obs = info["slepian_h3"]
+        s_case = cases["observed-slepian_h3"]
+        s_bg = background.get("slepian_h3", {})
         numbers.add(
-            f"NumLimitModeNine{aw}",
-            sig(c_val, 3),
-            c_val,
-            "report.json results observed-mode9_h3",
-            f"9-mode H3 log-uniform 95% upper limit on c at alpha={alpha:.2f}",
+            "NumSlepianPixels",
+            str(int(s_obs["pixel_count"])),
+            int(s_obs["pixel_count"]),
+            "report.json observations/slepian_h3/pixel_count",
+            "dense bright-ring pixels projected onto the 2D Slepian bandlimited basis",
         )
         numbers.add(
-            f"NumLimitModeNineGaMax{aw}",
-            sci(ga_max, 2),
-            ga_max,
-            "report.json results observed-mode9_h3 ga_max_rad",
-            f"9-mode H3 model-independent g_agamma*a_max (rad) at alpha={alpha:.2f} (math mode)",
+            "NumSlepianModes",
+            str(int(s_obs["mode_count"])),
+            int(s_obs["mode_count"]),
+            "report.json observations/slepian_h3/mode_count",
+            "number of retained zero-mean 2D Slepian eigenmodes",
         )
-        if "ga_max_rad" in leg_2d:
-            ga_2d = float(leg_2d["ga_max_rad"][idx])
+        numbers.add(
+            "NumSlepianComponents",
+            str(int(s_obs["dimension"])),
+            int(s_obs["dimension"]),
+            "report.json observations/slepian_h3/dimension",
+            "length of the Slepian H3 data vector (3 adjacent differences x mode_count)",
+        )
+        if "demeaned_shannon_number" in s_obs:
             numbers.add(
-                f"NumLimitTwoDCorBgGaMax{aw}",
-                sci(ga_2d, 2),
-                ga_2d,
-                "report.json results observed-cor_fixed_background-2d ga_max_rad",
-                f"2D cor+bg model-independent g_agamma*a_max (rad) at alpha={alpha:.2f} (math mode)",
+                "NumSlepianShannon",
+                f"{float(s_obs['demeaned_shannon_number']):.2f}",
+                float(s_obs["demeaned_shannon_number"]),
+                "report.json observations/slepian_h3/demeaned_shannon_number",
+                "zero-mean 2D Slepian Shannon number inside the EHT baseline disk",
             )
+        numbers.add(
+            "NumSlepianNullChiSq",
+            f"{float(s_case['null_chi2']):.2f}",
+            float(s_case["null_chi2"]),
+            "report.json cases/observed-slepian_h3/null_chi2",
+            "null hypothesis chi^2 of the primary Slepian H3 + Matern-5/2 fit",
+        )
+        numbers.add(
+            "NumSlepianNullChiSqDof",
+            f"{float(s_case['null_chi2_dof']):.3f}",
+            float(s_case["null_chi2_dof"]),
+            "report.json cases/observed-slepian_h3/null_chi2_dof",
+            "reduced null hypothesis chi^2/N of the primary Slepian H3 + Matern-5/2 fit",
+        )
+        lag_params = s_bg.get("lag_parameters", {})
+        if lag_params:
+            lag_keys = sorted(lag_params, key=int)
+            short_p = lag_params[lag_keys[0]]
+            numbers.add(
+                "NumMaternSigmaShortDeg",
+                f"{float(short_p['sigma_degrees']):.2f}",
+                float(short_p["sigma_degrees"]),
+                f"report.json background/slepian_h3/lag_parameters/{lag_keys[0]}/sigma_degrees",
+                "Matern-5/2 single-pixel std (deg) on the short (24h) GRMHD lag",
+            )
+            numbers.add(
+                "NumMaternEllShortUas",
+                f"{float(short_p['ell_uas']):.2f}",
+                float(short_p["ell_uas"]),
+                f"report.json background/slepian_h3/lag_parameters/{lag_keys[0]}/ell_uas",
+                "Matern-5/2 correlation length (uas) on the short (24h) GRMHD lag",
+            )
+            if len(lag_keys) > 1:
+                long_p = lag_params[lag_keys[-1]]
+                numbers.add(
+                    "NumMaternSigmaLongDeg",
+                    f"{float(long_p['sigma_degrees']):.2f}",
+                    float(long_p["sigma_degrees"]),
+                    f"report.json background/slepian_h3/lag_parameters/{lag_keys[-1]}/sigma_degrees",
+                    "Matern-5/2 single-pixel std (deg) on the long (96h) GRMHD lag",
+                )
+                numbers.add(
+                    "NumMaternEllLongUas",
+                    f"{float(long_p['ell_uas']):.2f}",
+                    float(long_p["ell_uas"]),
+                    f"report.json background/slepian_h3/lag_parameters/{lag_keys[-1]}/ell_uas",
+                    "Matern-5/2 correlation length (uas) on the long (96h) GRMHD lag",
+                )
+        s_res = results["observed-slepian_h3"]
+        for idx, alpha in enumerate(s_res["alphas"]):
+            aw = alpha_word(alpha)
+            c_val = float(s_res["c95"][idx])
+            ga_max = float(s_res["ga_max_rad"][idx])
+            numbers.add(
+                f"NumLimitSlepian{aw}",
+                sig(c_val, 3),
+                c_val,
+                "report.json results observed-slepian_h3",
+                f"Slepian H3 + Matern-5/2 log-uniform 95% upper limit on c at alpha={alpha:.2f}",
+            )
+            numbers.add(
+                f"NumLimitSlepianGaMax{aw}",
+                sci(ga_max, 2),
+                ga_max,
+                "report.json results observed-slepian_h3 ga_max_rad",
+                f"Slepian H3 model-independent g_agamma*a_max (rad) at alpha={alpha:.2f} (math mode)",
+            )
+
+    if "beam_h3" in info and "observed-beam_h3" in cases:
+        b_case = cases["observed-beam_h3"]
+        numbers.add(
+            "NumBeamNullChiSqDof",
+            f"{float(b_case['null_chi2_dof']):.3f}",
+            float(b_case["null_chi2_dof"]),
+            "report.json cases/observed-beam_h3/null_chi2_dof",
+            "reduced null hypothesis chi^2/N of the Beam H3 + Matern-5/2 control fit",
+        )
+        b_res = results["observed-beam_h3"]
+        for idx, alpha in enumerate(b_res["alphas"]):
+            aw = alpha_word(alpha)
+            c_val = float(b_res["c95"][idx])
+            numbers.add(
+                f"NumLimitBeam{aw}",
+                sig(c_val, 3),
+                c_val,
+                "report.json results observed-beam_h3",
+                f"Beam H3 + Matern-5/2 log-uniform 95% upper limit on c at alpha={alpha:.2f}",
+            )
+
+    if "mode9_h3" in info and "observed-mode9_h3" in cases:
+        m_obs = info["mode9_h3"]
+        m_case = cases["observed-mode9_h3"]
+        numbers.add(
+            "NumModeNinePixels",
+            str(int(m_obs["pixel_count"])),
+            int(m_obs["pixel_count"]),
+            "report.json observations/mode9_h3/pixel_count",
+            "dense bright-ring pixels projected onto the 9-mode calibration-free basis",
+        )
+        numbers.add(
+            "NumModeNineComponents",
+            str(int(m_obs["dimension"])),
+            int(m_obs["dimension"]),
+            "report.json observations/mode9_h3/dimension",
+            "length of the 9-mode H3 data vector (3 adjacent differences x 9 modes)",
+        )
+        numbers.add(
+            "NumModeNineNullChiSq",
+            f"{float(m_case['null_chi2']):.2f}",
+            float(m_case["null_chi2"]),
+            "report.json cases/observed-mode9_h3/null_chi2",
+            "null hypothesis chi^2 of the 9-mode H3 fit",
+        )
+        numbers.add(
+            "NumModeNineNullChiSqDof",
+            f"{float(m_case['null_chi2_dof']):.3f}",
+            float(m_case["null_chi2_dof"]),
+            "report.json cases/observed-mode9_h3/null_chi2_dof",
+            "reduced null hypothesis chi^2/N of the 9-mode H3 fit",
+        )
+        m_res = results["observed-mode9_h3"]
+        leg_2d = results.get("observed-cor_fixed_background-2d", {})
+        for idx, alpha in enumerate(m_res["alphas"]):
+            aw = alpha_word(alpha)
+            c_val = float(m_res["c95"][idx])
+            ga_max = float(m_res["ga_max_rad"][idx])
+            numbers.add(
+                f"NumLimitModeNine{aw}",
+                sig(c_val, 3),
+                c_val,
+                "report.json results observed-mode9_h3",
+                f"9-mode H3 log-uniform 95% upper limit on c at alpha={alpha:.2f}",
+            )
+            numbers.add(
+                f"NumLimitModeNineGaMax{aw}",
+                sci(ga_max, 2),
+                ga_max,
+                "report.json results observed-mode9_h3 ga_max_rad",
+                f"9-mode H3 model-independent g_agamma*a_max (rad) at alpha={alpha:.2f} (math mode)",
+            )
+            if "ga_max_rad" in leg_2d:
+                ga_2d = float(leg_2d["ga_max_rad"][idx])
+                numbers.add(
+                    f"NumLimitTwoDCorBgGaMax{aw}",
+                    sci(ga_2d, 2),
+                    ga_2d,
+                    "report.json results observed-cor_fixed_background-2d ga_max_rad",
+                    f"2D cor+bg model-independent g_agamma*a_max (rad) at alpha={alpha:.2f} (math mode)",
+                )
 
 
 def table_modal_limits(results):
+    if "observed-slepian_h3" in results:
+        s_obs = results["observed-slepian_h3"]
+        b_obs = results.get("observed-beam_h3")
+        m_obs = results.get("observed-mode9_h3")
+        leg_2d = results.get("observed-cor_fixed_background-2d", {})
+        lines = [
+            r"\begin{tabular}{c cc c c c}",
+            r"\hline",
+            r" & \multicolumn{2}{c}{Slepian H3 (M52, primary)} & Beam H3 (M52) & 9-mode H3 & 2D (cor+bg) \\",
+            r"$\alpha$ & $c_{95}$ & $g_{a\gamma\gamma} a_{\max}$ [rad] & $c_{95}$ & $c_{95}$ & $c_{95}$ \\",
+            r"\hline",
+        ]
+        for idx, alpha in enumerate(s_obs["alphas"]):
+            row = [
+                f"{alpha:.2f}",
+                sig(s_obs["c95"][idx], 3),
+                f"${sci(s_obs['ga_max_rad'][idx], 2)}$",
+                sig(b_obs["c95"][idx], 3) if b_obs is not None else "--",
+                sig(m_obs["c95"][idx], 3) if m_obs is not None else "--",
+                sig(leg_2d["c95"][idx], 3) if "c95" in leg_2d else "--",
+            ]
+            lines.append(" & ".join(row) + r" \\")
+        lines += [r"\hline", r"\end{tabular}"]
+        return "\n".join(lines) + "\n"
+
     m_obs = results["observed-mode9_h3"]
     m_zero = results.get("zero-data-mode9_h3")
     leg_2d = results.get("observed-cor_fixed_background-2d", {})
@@ -1116,7 +1263,8 @@ def run(args):
     add_limits(numbers, report["results"])
     add_chi2(numbers, rows)
     add_two_emitter(numbers, figures)
-    has_modal = "mode9_h3" in info and "observed-mode9_h3" in records["cases"]
+    has_slepian = "slepian_h3" in info and "observed-slepian_h3" in records["cases"]
+    has_modal = has_slepian or ("mode9_h3" in info and "observed-mode9_h3" in records["cases"])
     if has_modal:
         add_modal_summary(numbers, info, background, records["cases"], report["results"])
 
@@ -1218,6 +1366,25 @@ def run(args):
                 for d in DIMENSIONS
             }
             figures.limits(figure_dir, curves, features)
+            if has_slepian:
+                modal_curves = {}
+                for track in ("slepian_h3", "beam_h3", "mode9_h3"):
+                    for data in DATA_WORDS:
+                        key = f"{data}-{track}"
+                        if key in report["results"]:
+                            modal_curves[(data, track)] = (
+                                report["results"][key]["alphas"],
+                                report["results"][key]["c95"],
+                            )
+                s_obs = info["slepian_h3"]
+                figures.bandlimited_closure(
+                    figure_dir,
+                    modal_curves,
+                    s_obs["eigenvalues"],
+                    int(s_obs["mode_count"]),
+                    float(s_obs["demeaned_shannon_number"]),
+                    float(s_obs["u_max_glambda"]),
+                )
         (out / "numbers.tex").write_text(numbers.tex())
         (out / "numbers.json").write_text(json.dumps(numbers.json(), indent=2, allow_nan=False) + "\n")
         (out / "table-limits.tex").write_text(table_limits(report["results"], features))

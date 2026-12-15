@@ -23,10 +23,13 @@ import numpy as np
 
 from eht_axion.analysis.likelihood import MODES, LimitOptions, calculate_observed
 from eht_axion.analysis.modal import (
+    beam_basis_with_spectrum,
     calibration_free_basis,
     diagonal_modal_background,
     evaluate_modal_constraints,
+    matern52_modal_background,
     project_modal_observations,
+    slepian_basis_with_spectrum,
     temporal_contrast_matrix,
 )
 from eht_axion.analysis.model import cloud_amplitude_scaling
@@ -110,8 +113,8 @@ def _legacy_extra_limits(alphas, c95_primary, config):
     return dict(b_alpha=b_vals, ga_max_rad=ga_max)
 
 
-def selected_modal_background(selected, basis, contrast, config, source):
-    """Per-mode, per-time-block empirical diagonal GRMHD background variance on dense pixels."""
+def _load_modal_background_evpa(selected, config, source):
+    """Load no-axion GRMHD background EVPA cube on the selected dense bright-ring pixels."""
     maps = np.load(source['stokes'], mmap_mode='r', allow_pickle=False)
     n = config['shared']['image']['shape']
     if maps.ndim != 5 or maps.shape[1:] != (1, n, n, 4):
@@ -125,12 +128,33 @@ def selected_modal_background(selected, basis, contrast, config, source):
         if not np.isfinite(theta).all():
             raise ValueError('Nonfinite selected modal background EVPA')
         bg_evpa[t_idx] = theta
+    return bg_evpa
+
+
+def selected_modal_background(
+    selected, basis, contrast, config, source, *, coords=None, background_model='diagonal',
+    bg_evpa=None,
+):
+    """GRMHD background covariance on dense ring pixels ('matern52' or 'diagonal')."""
+    if bg_evpa is None:
+        bg_evpa = _load_modal_background_evpa(selected, config, source)
     modal = config['analysis']['modal']
-    bg = diagonal_modal_background(
-        bg_evpa, basis, contrast,
-        offsets_frames=modal['background_offsets_frames'],
-    )
-    record = dict(source, **bg, selected_indices=np.asarray(selected))
+    if background_model == 'matern52':
+        if coords is None:
+            raise ValueError('coords are required for matern52 modal background')
+        coords_arr = np.asarray(coords, dtype=float)
+        bg = matern52_modal_background(
+            bg_evpa, coords_arr[:, 0], coords_arr[:, 1], basis, contrast,
+            offsets_frames=modal['background_offsets_frames'],
+        )
+    elif background_model == 'diagonal':
+        bg = diagonal_modal_background(
+            bg_evpa, basis, contrast,
+            offsets_frames=modal['background_offsets_frames'],
+        )
+    else:
+        raise ValueError(f'Unsupported modal background_model: {background_model}')
+    record = dict(source, **bg, background_model=background_model, selected_indices=np.asarray(selected))
     return bg['covariance'], record
 
 
@@ -184,77 +208,138 @@ def save_results(out, products, prepared, config, sigmas, identity):
         writer.writerows(table)
 
     modal_table = []
+    modal_tracks_run = []
     if 'mode9_h3' in prepared:
         alpha, amp, phase, _ = products['2d']
         dense_sel, dense_samples, dense_fid, dense_coords, dense_selection = prepared['mode9_h3']
         daily_moments = [moments(v) for v in dense_samples]
         good = np.logical_and.reduce([m[2] >= identity['resultant_min'] for m in daily_moments])
-        if int(good.sum()) <= 9:
-            raise ValueError('Not enough concentrated dense ring pixels (>9 required) for mode9_h3')
+        modal_cfg = config['analysis']['modal']
+        mode_count = int(modal_cfg['mode_count'])
+        min_required = max(9, mode_count)
+        if int(good.sum()) <= min_required:
+            raise ValueError(
+                f'Not enough concentrated dense ring pixels (>{min_required} required) for modal tracks'
+            )
         retained_indices = np.asarray(dense_sel)[good]
         retained_coords = np.asarray(dense_coords)[good]
         retained_samples = [np.asarray(v, dtype=float)[:, good] for v in dense_samples]
         retained_fid = np.asarray(dense_fid, dtype=float)[:, good]
-        modal_cfg = config['analysis']['modal']
-        basis = calibration_free_basis(
-            retained_coords[:, 0], retained_coords[:, 1], basis=modal_cfg['basis'],
-        )
         contrast = temporal_contrast_matrix(modal_cfg['temporal_scheme'])
-        modal_obs = project_modal_observations(retained_samples, retained_fid, basis, contrast)
+        pixel_size_uas = float(config['shared']['image']['fov_uas']) / float(config['shared']['image']['shape'])
+        blur_fwhm_uas = float(config['shared']['image']['blur_fwhm_uas'])
+        u_max_glambda = float(modal_cfg['u_max_glambda'])
         bg_source = sigmas.get('mode9_h3', sigmas['2d'])
-        bg_cov, bg_record = selected_modal_background(
-            retained_indices, basis, contrast, config, bg_source,
-        )
-        sections['observations']['mode9_h3'] = dict(
-            modal_obs, selection=dense_selection, selected_indices=retained_indices,
-            coordinates=retained_coords, basis=basis, contrast=contrast,
-            resultant_min=float(identity['resultant_min']),
-        )
-        sections['background']['mode9_h3'] = bg_record
+        bg_evpa = _load_modal_background_evpa(retained_indices, config, bg_source)
         modal_options = options_from_config(config, 0.0)
-        for label, d_vec in (
-            ('observed', modal_obs['data_vector']),
-            ('zero-data', np.zeros_like(modal_obs['data_vector'])),
-        ):
-            m_res = evaluate_modal_constraints(
-                d_vec, modal_obs['obs_covariance'], bg_cov, amp, phase,
-                retained_indices, basis, contrast, alpha,
-                options=modal_options, modal_config=modal_cfg,
+
+        slepian_info = slepian_basis_with_spectrum(
+            retained_coords[:, 0], retained_coords[:, 1],
+            mode_count=mode_count, pixel_size_uas=pixel_size_uas, u_max_glambda=u_max_glambda,
+        )
+        beam_info = beam_basis_with_spectrum(
+            retained_coords[:, 0], retained_coords[:, 1],
+            mode_count=mode_count, beam_fwhm_uas=blur_fwhm_uas,
+        )
+        mode9_basis = calibration_free_basis(
+            retained_coords[:, 0], retained_coords[:, 1], basis='mode9_cal_free',
+        )
+
+        track_specs = [
+            (
+                'slepian_h3',
+                slepian_info['basis'],
+                modal_cfg['background_model'],
+                dict(
+                    basis_name='slepian_cal_free',
+                    eigenvalues=slepian_info['eigenvalues'],
+                    shannon_number=slepian_info['shannon_number'],
+                    demeaned_shannon_number=slepian_info['demeaned_shannon_number'],
+                    cutoff_eigenvalue=slepian_info['cutoff_eigenvalue'],
+                    u_max_glambda=u_max_glambda,
+                    pixel_size_uas=pixel_size_uas,
+                ),
+            ),
+            (
+                'beam_h3',
+                beam_info['basis'],
+                modal_cfg['background_model'],
+                dict(
+                    basis_name='beam_cal_free',
+                    eigenvalues=beam_info['eigenvalues'],
+                    beam_fwhm_uas=blur_fwhm_uas,
+                    beam_sigma_uas=beam_info['beam_sigma_uas'],
+                    cutoff_eigenvalue=beam_info['cutoff_eigenvalue'],
+                ),
+            ),
+            (
+                'mode9_h3',
+                mode9_basis,
+                'diagonal',
+                dict(basis_name='mode9_cal_free'),
+            ),
+        ]
+
+        for track_name, basis, bg_model, extra_obs in track_specs:
+            modal_obs = project_modal_observations(retained_samples, retained_fid, basis, contrast)
+            bg_cov, bg_record = selected_modal_background(
+                retained_indices, basis, contrast, config, bg_source,
+                coords=retained_coords, background_model=bg_model, bg_evpa=bg_evpa,
             )
-            sections['cases'][f'{label}-mode9_h3'] = m_res
-            c_arr = np.asarray(m_res['c95'], dtype=float)
-            b_arr = np.asarray(m_res['b_alpha'], dtype=float)
-            ga_arr = np.asarray(m_res['ga_max_rad'], dtype=float)
-            results[f'{label}-mode9_h3'] = dict(
-                alphas=m_res['alphas'].tolist(),
-                c95=c_arr.tolist(),
-                log10_c95=m_res['log10_c95'].tolist(),
-                b_alpha=b_arr.tolist(),
-                ga_max_rad=ga_arr.tolist(),
-                features=int(modal_obs['dimension']),
-                pixels=int(modal_obs['pixel_count']),
+            sections['observations'][track_name] = dict(
+                modal_obs, **extra_obs, selection=dense_selection, selected_indices=retained_indices,
+                coordinates=retained_coords, basis=basis, contrast=contrast,
+                resultant_min=float(identity['resultant_min']),
             )
-            for x, b_v, c_v, gm, dc2 in zip(
-                m_res['alphas'], b_arr, c_arr, ga_arr, m_res['delta_chi2_max']
+            sections['background'][track_name] = bg_record
+            for label, d_vec in (
+                ('observed', modal_obs['data_vector']),
+                ('zero-data', np.zeros_like(modal_obs['data_vector'])),
             ):
-                modal_table.append(dict(
-                    data=label, alpha=float(x), b_alpha=float(b_v),
-                    c95=float(c_v), log10_c95=float(np.log10(c_v)),
-                    ga_max_rad=float(gm), delta_chi2_max=float(dc2),
-                ))
+                m_res = evaluate_modal_constraints(
+                    d_vec, modal_obs['obs_covariance'], bg_cov, amp, phase,
+                    retained_indices, basis, contrast, alpha,
+                    options=modal_options, modal_config=modal_cfg,
+                )
+                key = f'{label}-{track_name}'
+                sections['cases'][key] = m_res
+                c_arr = np.asarray(m_res['c95'], dtype=float)
+                b_arr = np.asarray(m_res['b_alpha'], dtype=float)
+                ga_arr = np.asarray(m_res['ga_max_rad'], dtype=float)
+                results[key] = dict(
+                    alphas=m_res['alphas'].tolist(),
+                    c95=c_arr.tolist(),
+                    log10_c95=m_res['log10_c95'].tolist(),
+                    b_alpha=b_arr.tolist(),
+                    ga_max_rad=ga_arr.tolist(),
+                    features=int(modal_obs['dimension']),
+                    pixels=int(modal_obs['pixel_count']),
+                )
+                print(key, m_res['log10_c95'], flush=True)
+                for x, b_v, c_v, gm, dc2 in zip(
+                    m_res['alphas'], b_arr, c_arr, ga_arr, m_res['delta_chi2_max']
+                ):
+                    modal_table.append(dict(
+                        track=track_name, data=label, alpha=float(x), b_alpha=float(b_v),
+                        c95=float(c_v), log10_c95=float(np.log10(c_v)),
+                        ga_max_rad=float(gm), delta_chi2_max=float(dc2),
+                    ))
+            modal_tracks_run.append(track_name)
+
         with (out / 'constraints_modal.csv').open('w', newline='') as stream:
             writer = csv.DictWriter(stream, fieldnames=[
-                'data', 'alpha', 'b_alpha', 'c95', 'log10_c95',
+                'track', 'data', 'alpha', 'b_alpha', 'c95', 'log10_c95',
                 'ga_max_rad', 'delta_chi2_max',
             ])
             writer.writeheader()
             writer.writerows(modal_table)
 
     supported = [f'{mode}-{dim}' for dim in ('1d', '2d') for mode in MODES]
-    if 'mode9_h3' in prepared:
-        supported.append('mode9_h3')
+    supported.extend(modal_tracks_run)
+    primary_modal = 'slepian_h3' if 'slepian_h3' in modal_tracks_run else None
     report = dict(identity, results=results,
                   supported_cases=supported,
+                  primary_modal_track=primary_modal,
                   background_sigma_radians={k: v for k, v in sigmas.items() if k in ('1d', '2d')},
                   credibility=config['analysis']['inference']['credibility'],
                   response_model_variance_included=False,
@@ -478,7 +563,8 @@ def prepare_constraint_inputs(ensemble, expected, config, products):
     sigmas = {dim: dict(stokes=str(stokes_path), cadence_hours=cadence)
               for dim in ('1d', '2d', 'mode9_h3')}
     return prepared, inputs, dict(stage=record['stage'], centering=CENTERING,
-        background_selection='pooled scalar on legacy 1D/2D; empirical diagonal on dense mode9_h3'), \
+        background_selection='pooled scalar on legacy 1D/2D; stationary Matern-5/2 distance kernel on '
+                             'slepian_h3/beam_h3; empirical diagonal on mode9_h3'), \
         sigmas, background_inputs
 
 
@@ -496,9 +582,11 @@ def run(args):
                     resultant_min=features['resultant_min'], centering=CENTERING,
                     pixel_stride=features['pixel_stride'],
                     ensemble=source_identity,
-                    covariance='D-draw population scatter (independent days); '
-                               'analytical independent-day 27x27 mode9_h3 contrast covariance',
-                    scope='Bayesian log-uniform credible constraints; legacy 1D/2D H2 + dense 9-mode H3')
+                    covariance='D-draw population scatter (independent days); analytical independent-day '
+                               'H3 contrast covariance + stationary Matern-5/2 GRMHD distance kernel '
+                               'on slepian_h3/beam_h3 (and diagonal reference on mode9_h3)',
+                    scope='Bayesian log-uniform credible constraints; legacy 1D/2D H2 + dense '
+                          'calibration-free H3 tracks (primary slepian_h3, control beam_h3, ref mode9_h3)')
     inputs += source_inputs + background_inputs
     with stage_directory(args.output_root.resolve(), 'analysis:constraints',
                          identity, inputs) as out:

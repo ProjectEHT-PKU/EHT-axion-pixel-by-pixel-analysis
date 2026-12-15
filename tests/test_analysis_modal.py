@@ -3,11 +3,17 @@ import numpy as np
 
 from eht_axion.analysis.likelihood import LimitOptions
 from eht_axion.analysis.modal import (
+    beam_basis_with_spectrum,
     calibration_free_basis,
     diagonal_modal_background,
     evaluate_modal_constraints,
+    fit_matern52_kernel,
+    matern52_kernel,
+    matern52_modal_background,
     project_modal_observations,
+    slepian_basis_with_spectrum,
     temporal_contrast_matrix,
+    zero_mean_subspace,
 )
 from eht_axion.experiment import read_experiment
 
@@ -145,3 +151,106 @@ def test_modal_constraints_log_uniform_and_model_independent_limit():
     )
     np.testing.assert_allclose(res_u2["c95"], 0.5 * res_u1["c95"], rtol=2e-2)
     np.testing.assert_allclose(res_u2["ga_max_rad"], res_u1["ga_max_rad"], rtol=2e-2)
+
+
+def test_slepian_and_beam_bases_orthonormal_zero_mean_and_shannon_exact():
+    east, north = _ring_pixels()
+    n_pix = east.size
+    q_sub = zero_mean_subspace(n_pix)
+    assert q_sub.shape == (n_pix, n_pix - 1)
+    np.testing.assert_allclose(q_sub.T @ q_sub, np.eye(n_pix - 1), atol=1e-13)
+    np.testing.assert_allclose(q_sub.T @ np.ones(n_pix), np.zeros(n_pix - 1), atol=1e-13)
+
+    dx_uas = 1.875
+    u_max = 8.3
+    slep = slepian_basis_with_spectrum(
+        east, north, mode_count=11, pixel_size_uas=dx_uas, u_max_glambda=u_max,
+    )
+    b_slep = slep["basis"]
+    assert b_slep.shape == (n_pix, 11)
+    np.testing.assert_allclose(b_slep.T @ b_slep, np.eye(11), atol=1e-13)
+    np.testing.assert_allclose(b_slep.T @ np.ones(n_pix), np.zeros(11), atol=1e-13)
+    dx_rad = np.deg2rad(dx_uas / (3600.0 * 1e6))
+    expected_shannon = n_pix * (dx_rad ** 2) * np.pi * ((u_max * 1e9) ** 2)
+    np.testing.assert_allclose(slep["shannon_number"], expected_shannon, rtol=1e-13)
+    assert np.all(np.diff(slep["eigenvalues"]) <= 1e-12)
+    assert slep["eigenvalues"][0] > slep["cutoff_eigenvalue"] > 0.0
+
+    # Wrapper returns identical basis
+    b_wrap = calibration_free_basis(
+        east, north, basis="slepian_cal_free", mode_count=11,
+        pixel_size_uas=dx_uas, u_max_glambda=u_max,
+    )
+    np.testing.assert_allclose(b_wrap, b_slep, atol=1e-15)
+
+    beam = beam_basis_with_spectrum(east, north, mode_count=11, beam_fwhm_uas=19.0)
+    b_beam = beam["basis"]
+    assert b_beam.shape == (n_pix, 11)
+    np.testing.assert_allclose(b_beam.T @ b_beam, np.eye(11), atol=1e-13)
+    np.testing.assert_allclose(b_beam.T @ np.ones(n_pix), np.zeros(11), atol=1e-13)
+    assert np.all(np.diff(beam["eigenvalues"]) <= 1e-12)
+    b_beam_wrap = calibration_free_basis(
+        east, north, basis="beam_cal_free", mode_count=11, beam_fwhm_uas=19.0,
+    )
+    np.testing.assert_allclose(b_beam_wrap, b_beam, atol=1e-15)
+
+
+def test_matern52_kernel_recovery_and_strict_orthogonal_rotation_invariance():
+    east, north = _ring_pixels()
+    n_pix = east.size
+    true_sigma = np.deg2rad(4.0)
+    true_ell = 9.0
+    k_true = matern52_kernel(east, north, sigma_radians=true_sigma, ell_uas=true_ell)
+    rng = np.random.default_rng(2026)
+    chol = np.linalg.cholesky(k_true + 1e-12 * np.eye(n_pix))
+    draws = (chol @ rng.standard_normal((n_pix, 4000))).T
+    fit = fit_matern52_kernel(draws, east, north)
+    assert abs(fit["sigma_degrees"] - 4.0) < 0.25
+    assert abs(fit["ell_uas"] - true_ell) < 0.8
+    assert fit["frobenius_r2"] > 0.95
+
+    # Build a synthetic AR(1) background cube with spatial Matern-5/2 correlation.
+    n_frames = 80
+    bg_evpa = np.zeros((n_frames, n_pix))
+    for t in range(1, n_frames):
+        bg_evpa[t] = 0.85 * bg_evpa[t - 1] + 0.4 * (chol @ rng.standard_normal(n_pix))
+
+    b_slep = calibration_free_basis(
+        east, north, basis="slepian_cal_free", mode_count=11,
+        pixel_size_uas=1.875, u_max_glambda=8.3,
+    )
+    h3 = temporal_contrast_matrix("h3")
+    bg_res = matern52_modal_background(
+        bg_evpa, east, north, b_slep, h3, offsets_frames=[0, 3, 15, 18],
+    )
+    assert bg_res["covariance"].shape == (33, 33)
+    assert bg_res["bg_eigenvalue_min"] > 0
+    assert bg_res["block_sigma_degrees"][1] > bg_res["block_sigma_degrees"][0]
+    assert bg_res["block_lags"] == [3, 12, 3]
+
+    # Strict O(11) orthogonal rotation invariance of full likelihood & c95 under Slepian + Matern-5/2.
+    q_rot, _ = np.linalg.qr(rng.standard_normal((11, 11)))
+    b_rot = b_slep @ q_rot
+    fid = 0.1 * rng.standard_normal((4, n_pix))
+    samples = [fid[d][None, :] + 0.04 * rng.standard_normal((80, n_pix)) for d in range(4)]
+    obs_1 = project_modal_observations(samples, fid, b_slep, h3)
+    obs_2 = project_modal_observations(samples, fid, b_rot, h3)
+    bg_2 = matern52_modal_background(
+        bg_evpa, east, north, b_rot, h3, offsets_frames=[0, 3, 15, 18],
+    )
+    selected = np.arange(n_pix)
+    amplitude = {0.30: np.stack([np.abs(b_slep[:, 0]).reshape(12, 12) + 0.2, np.zeros((12, 12))])}
+    phase = {0.30: np.zeros((2, 12, 12))}
+    modal_cfg = _modal_config()
+    opts = _limit_options()
+    res_1 = evaluate_modal_constraints(
+        obs_1["data_vector"], obs_1["obs_covariance"], bg_res["covariance"],
+        amplitude, phase, selected, b_slep, h3, [0.30], options=opts, modal_config=modal_cfg,
+    )
+    res_2 = evaluate_modal_constraints(
+        obs_2["data_vector"], obs_2["obs_covariance"], bg_2["covariance"],
+        amplitude, phase, selected, b_rot, h3, [0.30], options=opts, modal_config=modal_cfg,
+    )
+    np.testing.assert_allclose(res_2["null_chi2"], res_1["null_chi2"], rtol=1e-11)
+    np.testing.assert_allclose(res_2["c95"], res_1["c95"], rtol=1e-11)
+    np.testing.assert_allclose(res_2["ga_max_rad"], res_1["ga_max_rad"], rtol=1e-11)

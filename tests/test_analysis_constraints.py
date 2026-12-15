@@ -347,14 +347,26 @@ def test_save_results_runs_legacy_and_mode9_h3_together(tmp_path, monkeypatch):
     )
     sigmas = {dim: dict(stokes=str(bg_path), cadence_hours=8.0) for dim in ('1d', '2d', 'mode9_h3')}
     report = driver.save_results(tmp_path, products, prepared, config, sigmas, {'resultant_min': 0.7})
+    assert 'slepian_h3' in report['supported_cases']
+    assert 'beam_h3' in report['supported_cases']
     assert 'mode9_h3' in report['supported_cases']
+    assert report['primary_modal_track'] == 'slepian_h3'
     assert (tmp_path / 'constraints_modal.csv').is_file()
-    assert 'observed-mode9_h3' in report['results']
-    assert 'zero-data-mode9_h3' in report['results']
+    for track in ('slepian_h3', 'beam_h3', 'mode9_h3'):
+        assert f'observed-{track}' in report['results']
+        assert f'zero-data-{track}' in report['results']
     stored, records = read_results(tmp_path, ('observations', 'background', 'cases'))
+    assert records['observations']['slepian_h3']['dimension'] == 33
+    assert records['observations']['beam_h3']['dimension'] == 33
     assert records['observations']['mode9_h3']['dimension'] == 27
+    assert records['observations']['slepian_h3']['shannon_number'] > 0
+    assert records['background']['slepian_h3']['bg_eigenvalue_min'] > 0
     assert records['observations']['mode9_h3']['pixel_count'] == n_pix
     assert records['background']['mode9_h3']['bg_eigenvalue_min'] > 0
+    s_case = records['cases']['observed-slepian_h3']
+    assert np.isfinite(s_case['null_chi2_dof'])
+    assert s_case['ga_max_rad'].shape == (2,)
+    assert stored['results']['observed-slepian_h3']['ga_max_rad'] == s_case['ga_max_rad'].tolist()
     m_case = records['cases']['observed-mode9_h3']
     assert np.isfinite(m_case['null_chi2_dof'])
     assert m_case['ga_max_rad'].shape == (2,)
