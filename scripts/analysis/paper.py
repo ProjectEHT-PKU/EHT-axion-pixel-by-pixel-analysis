@@ -1015,7 +1015,7 @@ def table_modal_limits(results):
         lines = [
             r"\begin{tabular}{c cc c c}",
             r"\hline",
-            r" & \multicolumn{2}{c}{Slepian (Mat\'ern-$5/2$, primary)} & Beam (Mat\'ern-$5/2$) & 2D (cor+bg) \\",
+            r" & \multicolumn{2}{c}{Main analysis} & Restoring-beam basis & Earlier method \\",
             r"$\alpha$ & $c_{95}$ & $g_{a\gamma\gamma} a_{\max}$ [rad] & $c_{95}$ & $c_{95}$ \\",
             r"\hline",
         ]
@@ -1082,7 +1082,7 @@ def table_limits(results, features):
         r"\hline",
         rf" & \multicolumn{{3}}{{c}}{{{features['1d']} sectors}}"
         rf" & \multicolumn{{3}}{{c}}{{{features['2d']} pixels}} \\",
-        r"$\alpha$ & std & cor & cor+bg & std & cor & cor+bg \\",
+        r"$\alpha$ & U & C & C+V & U & C & C+V \\",
         r"\hline",
     ]
     for index, alpha in enumerate(alphas):
@@ -1099,7 +1099,7 @@ def table_chi2(rows):
         r"\begin{tabular}{l c ccc ccc}",
         r"\hline",
         r" & & \multicolumn{3}{c}{zero signal} & \multicolumn{3}{c}{best fit} \\",
-        r"Observable & $N$ & std & cor & cor+bg & std & cor & cor+bg \\",
+        r"Observable & $N$ & U & C & C+V & U & C & C+V \\",
         r"\hline",
     ]
     for dim, label in DIMENSIONS.items():

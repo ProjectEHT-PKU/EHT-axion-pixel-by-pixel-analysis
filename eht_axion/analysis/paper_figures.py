@@ -22,7 +22,7 @@ import numpy as np  # noqa: E402
 COLORS = ("#0072B2", "#D55E00", "#009E73")
 PAIRS = ("Apr 6 − 5", "Apr 11 − 10")
 MODES = ("std", "cor", "cor_fixed_background")
-MODE_LABELS = ("std: diagonal D-term", "cor: full D-term", "cor+bg: full D-term + background")
+MODE_LABELS = ("uncorrelated leakage", "correlated leakage", "correlated leakage + GRMHD variability")
 STYLE = {
     "font.family": "DejaVu Sans",
     "font.size": 9,
@@ -420,7 +420,7 @@ def limits(out, results, features):
     )
     axes[1].legend(
         [Line2D([], [], color=".2", linestyle=s) for s in ("-", "--")],
-        ("Observed day differences", "Zero-data control"),
+        ("Observed day differences", "Expected (zero data)"),
         loc="upper right",
         frameon=False,
     )
@@ -434,8 +434,8 @@ def bandlimited_closure(out, modal_curves, slepian_spectrum, mode_count, demeane
     """
     fig, axes = plt.subplots(1, 3, figsize=(9.6, 3.15), layout="constrained")
     track_specs = (
-        ("slepian_h3", f"Slepian $r={mode_count}$ (Matérn-5/2)", COLORS[0], "-", "o"),
-        ("beam_h3", f"Beam $r={mode_count}$ (Matérn-5/2)", COLORS[2], "--", "^"),
+        ("slepian_h3", f"Slepian patterns, $r={mode_count}$ (main)", COLORS[0], "-", "o"),
+        ("beam_h3", f"Restoring-beam patterns, $r={mode_count}$", COLORS[2], "--", "^"),
     )
 
     # Panel (a): Observed & zero-data c95
@@ -475,7 +475,7 @@ def bandlimited_closure(out, modal_curves, slepian_spectrum, mode_count, demeane
     ax.set(
         ylim=(0.75, 1.25),
         xlabel=r"$\alpha$",
-        ylabel=r"$c_{95} / c_{95}^{\mathrm{Slepian}}$",
+        ylabel=r"$c_{95}$ / main analysis",
         title="(b) Basis consistency",
     )
     ax.set_xticks([0.1, 0.2, 0.3, 0.4])
