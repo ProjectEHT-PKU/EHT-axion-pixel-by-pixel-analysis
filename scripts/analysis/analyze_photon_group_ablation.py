@@ -52,6 +52,9 @@ DEFAULT_PROD_DIR = Path(
 DEFAULT_RADIAL_TABLE = Path(
     "/mnt/data/hc620/pi-web-container-data/home/canoziia/GRMHD_DATA/m87-axion-v2/inputs/radial/result_a=0.9375_l1m1.txt"
 )
+DEFAULT_RESULTS_NPZ = Path(
+    "/mnt/data/hc620/pi-web-container-data/home/canoziia/GRMHD_DATA/m87-axion-v2/analysis/constraints/results.npz"
+)
 
 LABEL = 2300
 ALPHA = 0.30
@@ -222,14 +225,38 @@ def compare_pair(num: np.ndarray, den: np.ndarray, weight: np.ndarray, mask: np.
     }
 
 
+def compare_complex_vector(z1: np.ndarray, z2: np.ndarray) -> dict:
+    """Compare two complex response vectors on the resolved ring or Slepian modes."""
+    ok = np.isfinite(z1) & np.isfinite(z2)
+    a, b = z1[ok], z2[ok]
+    if a.size == 0:
+        return {"count": 0}
+    inner = np.vdot(b, a)
+    n1, n2 = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+    corr = float(np.abs(inner) / (n1 * n2)) if (n1 > 0 and n2 > 0) else float("nan")
+    dphi0_deg = float(np.degrees(np.angle(inner))) if (n1 > 0 and n2 > 0) else float("nan")
+    mean_a, mean_b = float(np.mean(np.abs(a))), float(np.mean(np.abs(b)))
+    return {
+        "count": int(a.size),
+        "mean_amplitude_ratio": mean_a / mean_b if mean_b > 0 else float("nan"),
+        "l2_norm_ratio": n1 / n2 if n2 > 0 else float("nan"),
+        "complex_correlation": corr,
+        "global_phase_offset_deg": dphi0_deg,
+        "complex_rel_diff": float(np.linalg.norm(a - b) / n2) if n2 > 0 else float("nan"),
+        "phase_aligned_rel_diff": float(np.linalg.norm(a * np.exp(-1j * np.angle(inner)) - b) / n2)
+        if (n1 > 0 and n2 > 0)
+        else float("nan"),
+    }
+
+
 def make_figure(
     out_dir: Path,
     *,
     aperture_native: dict[str, np.ndarray],
     aperture_smooth: dict[str, np.ndarray],
     proc_amp: dict[str, np.ndarray],
-    native_amp: dict[str, np.ndarray],
     mask_proc: np.ndarray,
+    mask_518: np.ndarray,
     fov_uas: float,
 ) -> dict:
     plt.rcParams.update(STYLE)
@@ -283,7 +310,10 @@ def make_figure(
     grid(ax0)
     ax0.legend(loc="lower center", ncol=3, frameon=True, framealpha=0.92, fontsize=6.4, handlelength=1.4, columnspacing=1.0)
 
-    # Bottom row: three equal-scale sky maps for Groups (2), (3), and (4)
+    # Bottom row: three equal-scale 19 uas sky maps showing robustness across the bright ring
+    # (b) Lensed photons: full / (1)+(3)
+    # (c) Disk thickness (direct half-orbit): (1)+(3) / (1)
+    # (d) Combined 3D GRMHD vs direct equatorial: full / (1)
     ratio_lp = np.divide(
         proc_amp["full"],
         proc_amp["vol_direct"],
@@ -291,35 +321,42 @@ def make_figure(
         where=mask_proc & (proc_amp["vol_direct"] > 1e-12),
     )
     ratio_th = np.divide(
-        proc_amp["full"],
-        proc_amp["eq_all"],
+        proc_amp["vol_direct"],
+        proc_amp["eq_direct"],
         out=np.full_like(proc_amp["full"], np.nan),
-        where=mask_proc & (proc_amp["eq_all"] > 1e-12),
+        where=mask_proc & (proc_amp["eq_direct"] > 1e-12),
     )
-    ratio_bm = np.divide(
+    ratio_tot = np.divide(
         proc_amp["full"],
-        native_amp["full"],
+        proc_amp["eq_direct"],
         out=np.full_like(proc_amp["full"], np.nan),
-        where=mask_proc & (native_amp["full"] > 1e-12),
+        where=mask_proc & (proc_amp["eq_direct"] > 1e-12),
     )
     vals = np.concatenate([
         ratio_lp[np.isfinite(ratio_lp)],
         ratio_th[np.isfinite(ratio_th)],
-        ratio_bm[np.isfinite(ratio_bm)],
+        ratio_tot[np.isfinite(ratio_tot)],
     ])
-    half = 0.60  # clean symmetric scale [0.4, 1.6]
+    half = 0.50  # clean symmetric scale [0.5, 1.5]
     norm = TwoSlopeNorm(vmin=1.0 - half, vcenter=1.0, vmax=1.0 + half)
 
+    # Pixel centers for contour overlay of the 518-pixel EHT analysis ring
+    n_side = mask_518.shape[0]
+    pix = fov_uas / n_side
+    centers = -fov_uas / 2.0 + (np.arange(n_side) + 0.5) * pix
+    xx, yy = np.meshgrid(-centers, centers, indexing="xy")
+
     panels = [
-        (0, ratio_lp, "(b) Group (2): Lensed photons\nfull / (1)+(3)"),
-        (1, ratio_th, "(c) Group (3): Disk thickness\nfull / (1)+(2)"),
-        (2, ratio_bm, r"(d) Group (4): $19\,\mu{\rm as}$ beam" + "\n" + r"full ($19\,\mu{\rm as}$) / native"),
+        (0, ratio_lp, "(b) Lensed photons (group 2)\nfull / (1)+(3)"),
+        (1, ratio_th, "(c) Disk thickness (group 3)\n(1)+(3) / (1)"),
+        (2, ratio_tot, "(d) Full 3D vs direct equatorial\nfull / (1)"),
     ]
     map_axes = []
     im_last = None
     for col, arr, title in panels:
         ax = fig.add_subplot(gs[1, col])
         im_last = sky(ax, np.ma.masked_where(~mask_proc, arr), fov_uas, cmap="coolwarm", norm=norm)
+        ax.contour(xx, yy, mask_518.T.astype(float), levels=[0.5], colors=["k"], linewidths=0.75, linestyles="--")
         ax.set(title=title)
         if col == 0:
             ax.set_ylabel(r"North offset ($\mu$as)")
@@ -337,7 +374,7 @@ def make_figure(
         aspect=36,
         extend="both",
     )
-    cb.set_label("EVPA response amplitude ratio", fontsize=8)
+    cb.set_label(r"$19\,\mu{\rm as}$ EVPA response amplitude ratio", fontsize=8)
     cb.ax.tick_params(labelsize=8)
     if cb.solids is not None:
         cb.solids.set_rasterized(False)
@@ -372,6 +409,7 @@ def main(argv=None) -> int:
     parser.add_argument("--run-root", type=Path, required=True)
     parser.add_argument("--production-dir", type=Path, default=DEFAULT_PROD_DIR)
     parser.add_argument("--radial-table", type=Path, default=DEFAULT_RADIAL_TABLE)
+    parser.add_argument("--results-npz", type=Path, default=DEFAULT_RESULTS_NPZ)
     parser.add_argument("--config", type=Path, default=DEFAULT_PATH)
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--paper-dir", type=Path, default=None)
@@ -476,6 +514,15 @@ def main(argv=None) -> int:
     mask_sky_sm90 = flux90(w_sky_smooth["full"])
     ap_w_ones = np.ones(360, dtype=np.float64)
 
+    # 6b. Exact 518 resolved bright-ring pixels and 11 Slepian bandlimited modes
+    res_npz = np.load(args.results_npz)
+    sel_518 = res_npz["observations/slepian_h3/selected_indices"]
+    slepian_basis = res_npz["observations/slepian_h3/basis"]  # (518, 11)
+    mask_518 = np.zeros((64, 64), dtype=bool)
+    mask_518.ravel()[sel_518] = True
+    ring_518 = {v: sky_smooth[v].ravel()[sel_518] for v in VARIANTS}
+    slepian_11 = {v: slepian_basis.T @ ring_518[v] for v in VARIANTS}
+
     # 7. Structured quantitative comparisons
     comparisons = {
         "native_camera_100x100": {
@@ -560,6 +607,18 @@ def main(argv=None) -> int:
             "beam_smoothing_on_eq_direct": compare_pair(ap_smooth["eq_direct"], ap_native["eq_direct"], ap_w_ones),
             "full_19uas_vs_eq_direct_native": compare_pair(ap_smooth["full"], ap_native["eq_direct"], ap_w_ones),
         },
+        "resolved_ring_518_pixels_19uas": {
+            "lensed_photons_full3d": compare_complex_vector(ring_518["full"], ring_518["vol_direct"]),
+            "disk_thickness_no_lp": compare_complex_vector(ring_518["vol_direct"], ring_518["eq_direct"]),
+            "disk_thickness_with_lp": compare_complex_vector(ring_518["full"], ring_518["eq_all"]),
+            "full_vs_eq_direct": compare_complex_vector(ring_518["full"], ring_518["eq_direct"]),
+        },
+        "slepian_11_modes_19uas": {
+            "lensed_photons_full3d": compare_complex_vector(slepian_11["full"], slepian_11["vol_direct"]),
+            "disk_thickness_no_lp": compare_complex_vector(slepian_11["vol_direct"], slepian_11["eq_direct"]),
+            "disk_thickness_with_lp": compare_complex_vector(slepian_11["full"], slepian_11["eq_all"]),
+            "full_vs_eq_direct": compare_complex_vector(slepian_11["full"], slepian_11["eq_direct"]),
+        },
     }
 
     fig_meta = make_figure(
@@ -567,8 +626,8 @@ def main(argv=None) -> int:
         aperture_native=ap_native,
         aperture_smooth=ap_smooth,
         proc_amp={k: np.abs(v) for k, v in sky_smooth.items()},
-        native_amp={k: np.abs(v) for k, v in sky_native.items()},
         mask_proc=mask_sky_sm90,
+        mask_518=mask_518,
         fov_uas=float(geom["metadata"]["final_fov_uas"]),
     )
 
@@ -622,24 +681,23 @@ def main(argv=None) -> int:
 
     if args.tex_output is not None:
         c_cam = comparisons["native_camera_100x100"]
-        c_proc = comparisons["processed_19uas_64x64"]
-        c_beam = comparisons["beam_smoothing_19uas_vs_native_sky64"]
-        lp_flux_pct = 100.0 * result["crossing_counts_100x100"]["full90_ncross_ge2_pol_flux_fraction"]
+        c_518 = comparisons["resolved_ring_518_pixels_19uas"]
+        c_slp = comparisons["slepian_11_modes_19uas"]
+        c_ap = comparisons["aperture_10deg_19uas"]
         macros = [
             "% Auto-generated by scripts/analysis/analyze_photon_group_ablation.py",
             f"\\newcommand{{\\PgEqVsAnalyticRatio}}{{{c_cam['eq_direct_vs_analytic_on_eq90']['weighted_amplitude_ratio']:.3f}}}",
             f"\\newcommand{{\\PgEqVsAnalyticRelPct}}{{{100.0 * c_cam['eq_direct_vs_analytic_on_eq90']['weighted_complex_rel_diff']:.1f}}}",
-            f"\\newcommand{{\\PgLpPolFluxPct}}{{{lp_flux_pct:.1f}}}",
-            f"\\newcommand{{\\PgLpFullRingRelPct}}{{{100.0 * c_cam['lensed_photons_full3d_on_photon_ring_ncross_ge2']['weighted_complex_rel_diff']:.1f}}}",
-            f"\\newcommand{{\\PgLpFullNativeRelPct}}{{{100.0 * c_cam['lensed_photons_full3d_all_full90']['weighted_complex_rel_diff']:.1f}}}",
-            f"\\newcommand{{\\PgLpFullProcRelPct}}{{{100.0 * c_proc['lensed_photons_full3d']['weighted_complex_rel_diff']:.1f}}}",
-            f"\\newcommand{{\\PgThickNativeRatio}}{{{c_cam['disk_thickness_with_lp_full90']['weighted_amplitude_ratio']:.2f}}}",
-            f"\\newcommand{{\\PgThickNativeRelPct}}{{{100.0 * c_cam['disk_thickness_with_lp_full90']['weighted_complex_rel_diff']:.1f}}}",
-            f"\\newcommand{{\\PgThickProcRatio}}{{{c_proc['disk_thickness_with_lp']['weighted_amplitude_ratio']:.2f}}}",
-            f"\\newcommand{{\\PgThickProcRelPct}}{{{100.0 * c_proc['disk_thickness_with_lp']['weighted_complex_rel_diff']:.1f}}}",
-            f"\\newcommand{{\\PgBeamFullRatio}}{{{c_beam['full']['weighted_amplitude_ratio']:.2f}}}",
-            f"\\newcommand{{\\PgBeamFullRelPct}}{{{100.0 * c_beam['full']['weighted_complex_rel_diff']:.1f}}}",
-            f"\\newcommand{{\\PgTotalProcRelPct}}{{{100.0 * c_proc['full_vs_eq_direct']['weighted_complex_rel_diff']:.1f}}}",
+            f"\\newcommand{{\\PgLpNativeRingRelPct}}{{{100.0 * c_cam['lensed_photons_full3d_on_photon_ring_ncross_ge2']['weighted_complex_rel_diff']:.1f}}}",
+            f"\\newcommand{{\\PgRingLpAmpRatio}}{{{c_518['lensed_photons_full3d']['mean_amplitude_ratio']:.3f}}}",
+            f"\\newcommand{{\\PgRingLpCorrPct}}{{{100.0 * c_518['lensed_photons_full3d']['complex_correlation']:.1f}}}",
+            f"\\newcommand{{\\PgRingThickAmpRatio}}{{{c_518['disk_thickness_no_lp']['mean_amplitude_ratio']:.3f}}}",
+            f"\\newcommand{{\\PgRingThickCorrPct}}{{{100.0 * c_518['disk_thickness_no_lp']['complex_correlation']:.1f}}}",
+            f"\\newcommand{{\\PgRingFullVsEqAmpRatio}}{{{c_518['full_vs_eq_direct']['mean_amplitude_ratio']:.3f}}}",
+            f"\\newcommand{{\\PgRingFullVsEqCorrPct}}{{{100.0 * c_518['full_vs_eq_direct']['complex_correlation']:.1f}}}",
+            f"\\newcommand{{\\PgSlepianLpCorrPct}}{{{100.0 * c_slp['lensed_photons_full3d']['complex_correlation']:.1f}}}",
+            f"\\newcommand{{\\PgSlepianFullVsEqCorrPct}}{{{100.0 * c_slp['full_vs_eq_direct']['complex_correlation']:.1f}}}",
+            f"\\newcommand{{\\PgApFullVsEqRatio}}{{{c_ap['full_vs_eq_direct']['weighted_amplitude_ratio']:.3f}}}",
         ]
         args.tex_output.parent.mkdir(parents=True, exist_ok=True)
         args.tex_output.write_text("\n".join(macros) + "\n")
