@@ -448,7 +448,7 @@ def bandlimited_closure(out, modal_curves, slepian_spectrum, mode_count, demeane
         if ("zero-data", track) in modal_curves:
             _, c95_zero = modal_curves[("zero-data", track)]
             ax.plot(alphas, c95_zero, color=color, linestyle=ls, alpha=0.45, linewidth=0.9)
-    ax.set(yscale="log", xlabel=r"$\alpha$", ylabel=r"$c_{95}$ (dimensionless)", title="(a) Calibration-free H3 limits")
+    ax.set(yscale="log", xlabel=r"$\alpha$", ylabel=r"$c_{95}$ (dimensionless)", title="(a) Calibration-free limits")
     ax.set_xticks([0.1, 0.2, 0.3, 0.4])
     grid(ax)
     ax.legend(loc="upper right", frameon=False, fontsize=7.5)

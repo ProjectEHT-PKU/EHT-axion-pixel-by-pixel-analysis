@@ -1015,7 +1015,7 @@ def table_modal_limits(results):
         lines = [
             r"\begin{tabular}{c cc c c}",
             r"\hline",
-            r" & \multicolumn{2}{c}{Slepian H3 (Mat\'ern-$5/2$, primary)} & Beam H3 (Mat\'ern-$5/2$) & 2D (cor+bg) \\",
+            r" & \multicolumn{2}{c}{Slepian (Mat\'ern-$5/2$, primary)} & Beam (Mat\'ern-$5/2$) & 2D (cor+bg) \\",
             r"$\alpha$ & $c_{95}$ & $g_{a\gamma\gamma} a_{\max}$ [rad] & $c_{95}$ & $c_{95}$ \\",
             r"\hline",
         ]
