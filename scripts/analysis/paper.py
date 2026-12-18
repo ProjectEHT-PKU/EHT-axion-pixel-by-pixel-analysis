@@ -1011,13 +1011,12 @@ def table_modal_limits(results):
     if "observed-slepian_h3" in results:
         s_obs = results["observed-slepian_h3"]
         b_obs = results.get("observed-beam_h3")
-        m_obs = results.get("observed-mode9_h3")
         leg_2d = results.get("observed-cor_fixed_background-2d", {})
         lines = [
-            r"\begin{tabular}{c cc c c c}",
+            r"\begin{tabular}{c cc c c}",
             r"\hline",
-            r" & \multicolumn{2}{c}{Slepian H3 (M52, primary)} & Beam H3 (M52) & 9-mode H3 & 2D (cor+bg) \\",
-            r"$\alpha$ & $c_{95}$ & $g_{a\gamma\gamma} a_{\max}$ [rad] & $c_{95}$ & $c_{95}$ & $c_{95}$ \\",
+            r" & \multicolumn{2}{c}{Slepian H3 (Mat\'ern-$5/2$, primary)} & Beam H3 (Mat\'ern-$5/2$) & 2D (cor+bg) \\",
+            r"$\alpha$ & $c_{95}$ & $g_{a\gamma\gamma} a_{\max}$ [rad] & $c_{95}$ & $c_{95}$ \\",
             r"\hline",
         ]
         for idx, alpha in enumerate(s_obs["alphas"]):
@@ -1026,7 +1025,6 @@ def table_modal_limits(results):
                 sig(s_obs["c95"][idx], 3),
                 f"${sci(s_obs['ga_max_rad'][idx], 2)}$",
                 sig(b_obs["c95"][idx], 3) if b_obs is not None else "--",
-                sig(m_obs["c95"][idx], 3) if m_obs is not None else "--",
                 sig(leg_2d["c95"][idx], 3) if "c95" in leg_2d else "--",
             ]
             lines.append(" & ".join(row) + r" \\")

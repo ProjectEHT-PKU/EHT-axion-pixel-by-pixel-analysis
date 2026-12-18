@@ -430,13 +430,12 @@ def limits(out, results, features):
 def bandlimited_closure(out, modal_curves, slepian_spectrum, mode_count, demeaned_shannon, u_max_glambda):
     """Bandlimited 2D Slepian/Beam + Matérn-5/2 H3 limits, sensitivity, and Slepian spectrum.
 
-    modal_curves[(data, track)] = (alphas, c95) for track in {'slepian_h3', 'beam_h3', 'mode9_h3'}.
+    modal_curves[(data, track)] = (alphas, c95) for track in {'slepian_h3', 'beam_h3'}.
     """
     fig, axes = plt.subplots(1, 3, figsize=(9.6, 3.15), layout="constrained")
     track_specs = (
-        ("slepian_h3", f"Slepian r={mode_count} (M52)", COLORS[0], "-", "o"),
-        ("beam_h3", f"Beam r={mode_count} (M52)", COLORS[2], "--", "^"),
-        ("mode9_h3", "9-mode H3 (diag ref)", ".15", ":", "s"),
+        ("slepian_h3", f"Slepian $r={mode_count}$ (Matérn-5/2)", COLORS[0], "-", "o"),
+        ("beam_h3", f"Beam $r={mode_count}$ (Matérn-5/2)", COLORS[2], "--", "^"),
     )
 
     # Panel (a): Observed & zero-data c95
@@ -477,7 +476,7 @@ def bandlimited_closure(out, modal_curves, slepian_spectrum, mode_count, demeane
         ylim=(0.75, 1.25),
         xlabel=r"$\alpha$",
         ylabel=r"$c_{95} / c_{95}^{\mathrm{Slepian}}$",
-        title="(b) Basis & kernel consistency",
+        title="(b) Basis consistency",
     )
     ax.set_xticks([0.1, 0.2, 0.3, 0.4])
     grid(ax)
@@ -492,14 +491,14 @@ def bandlimited_closure(out, modal_curves, slepian_spectrum, mode_count, demeane
     if k_max > 15:
         ax.axvspan(15.5, k_max + 0.5, color="#cc3311", alpha=0.07)
     ax.plot(ks, ev[:k_max], "o-", color=COLORS[0], markersize=3.2, linewidth=1.3)
-    ax.axvline(float(demeaned_shannon), color=".2", linestyle=":", linewidth=1.1, label=f"$N_S={demeaned_shannon:.2f}$")
+    ax.axvline(float(demeaned_shannon), color=".2", linestyle=":", linewidth=1.1, label=rf"$N_S^{{(0)}}={demeaned_shannon:.2f}$")
     ax.axvline(float(mode_count), color=COLORS[0], linestyle="--", linewidth=1.2, label=f"$r={mode_count}$")
     ax.set(
         xlim=(0.5, k_max + 0.5),
         ylim=(-0.03, 1.05),
         xlabel="Slepian eigenmode $k$",
         ylabel=rf"In-band energy $\lambda_k$ ($|u| \leq {u_max_glambda:.1f}\,\mathrm{{G}}\lambda$)",
-        title="(c) 2D Slepian concentration spectrum",
+        title="(c) 2D Slepian spectrum",
     )
     grid(ax)
     ax.legend(loc="upper right", frameon=False, fontsize=7.5)
