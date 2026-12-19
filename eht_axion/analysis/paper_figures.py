@@ -209,9 +209,13 @@ def signal_maps(out, frame, amplitude_deg, phase, fov, tick):
     chi = 0.5 * np.arctan2(u, q)
     fig, axes = plt.subplots(1, 3, figsize=(6.5, 3.25), layout="constrained")
     intensity = sky(axes[0], i / i.max(), fov, cmap="afmhot", vmin=0, vmax=1)
-    sparse = np.zeros(i.shape, bool)
-    sparse[:: tick["stride"], :: tick["stride"]] = True
-    keep = sparse & (i > tick["intensity_fraction"] * i.max()) & (p > tick["polarization_fraction"] * p.max())
+    tick_grid = np.zeros(i.shape, bool)
+    tick_grid[:: tick["stride"], :: tick["stride"]] = True
+    keep = (
+        tick_grid
+        & (i > tick["intensity_fraction"] * i.max())
+        & (p > tick["polarization_fraction"] * p.max())
+    )
     n = i.shape[0]
     coords = (np.arange(n) - (n - 1) / 2) * fov / n
     east, north = np.meshgrid(-coords, coords, indexing="ij")
@@ -279,150 +283,154 @@ def template_maps(out, mean_deg, fraction, curve_deg, spread_deg, fov):
 
 
 def background(out, selected, unmasked):
-    """selected/unmasked: {dim: differences in degrees}; selected also carries mean and sigma."""
-    fig, axes = plt.subplots(1, 2, figsize=(6.5, 3.0), layout="constrained")
-    for ax, dim, panel in zip(axes, ("1d", "2d"), ("a", "b")):
-        data, mu, sigma = selected[dim]
-        everything = unmasked[dim]
-        edges = np.linspace(everything.min(), everything.max(), 101)
-        counts, _ = np.histogram(everything, edges)
-        ax.stairs(
-            counts / (everything.size * np.diff(edges)), edges, color=".5", linewidth=1, label="All features"
-        )
-        ax.hist(
-            data.ravel(),
-            bins=40,
-            density=True,
-            color=COLORS[0],
-            alpha=0.28,
-            edgecolor=COLORS[0],
-            linewidth=0.6,
-            label="Selected inference features",
-        )
-        x = np.linspace(min(-12, data.min()), max(12, data.max()), 500)
-        ax.plot(
-            x,
-            np.exp(-0.5 * ((x - mu) / sigma) ** 2) / (np.sqrt(2 * np.pi) * sigma),
-            color=COLORS[1],
-            label="Gaussian, selected pooled σ",
-        )
-        ax.set(
-            xlabel="No-axion ΔEVPA (deg)",
-            ylabel="Probability density (deg$^{-1}$)",
-            title=f"({panel}) {dim.upper()}: selected σ = {sigma:.3f}°",
-        )
-        ax.set_xlim(min(-10, data.min() - 0.5), max(10, data.max() + 0.5))
-        ax.legend(frameon=False, fontsize=8, loc="upper left")
-        grid(ax)
+    """selected/unmasked: {'1d': differences in degrees}; selected also carries mean and sigma."""
+    fig, ax = plt.subplots(figsize=(4.8, 3.0), layout="constrained")
+    data, mu, sigma = selected["1d"]
+    everything = unmasked["1d"]
+    edges = np.linspace(everything.min(), everything.max(), 101)
+    counts, _ = np.histogram(everything, edges)
+    ax.stairs(
+        counts / (everything.size * np.diff(edges)), edges, color=".5", linewidth=1, label="All sectors"
+    )
+    ax.hist(
+        data.ravel(),
+        bins=40,
+        density=True,
+        color=COLORS[0],
+        alpha=0.28,
+        edgecolor=COLORS[0],
+        linewidth=0.6,
+        label="Selected sectors",
+    )
+    x = np.linspace(min(-12, data.min()), max(12, data.max()), 500)
+    ax.plot(
+        x,
+        np.exp(-0.5 * ((x - mu) / sigma) ** 2) / (np.sqrt(2 * np.pi) * sigma),
+        color=COLORS[1],
+        label="Gaussian, selected pooled σ",
+    )
+    ax.set(
+        xlabel="No-axion ΔEVPA (deg)",
+        ylabel="Probability density (deg$^{-1}$)",
+        title=f"Azimuthal sectors: selected σ = {sigma:.3f}°",
+    )
+    ax.set_xlim(min(-10, data.min() - 0.5), max(10, data.max() + 0.5))
+    ax.legend(frameon=False, fontsize=8, loc="upper left")
+    grid(ax)
     save(fig, out, "background")
 
 
 def observational_uncertainty(out, entries):
-    """entries[dim]: dict(x, sigma_deg [2, n], correlation [2, n, n], separation [n, n] or None)."""
-    fig, axes = plt.subplots(1, 3, figsize=(6.5, 3.1), layout="constrained")
-    for ax, dim, xlabel in (
-        (axes[0], "1d", "Position angle (deg E of N)"),
-        (axes[1], "2d", "Selected pixel index"),
-    ):
-        entry = entries[dim]
-        for pair, label, color in zip(range(2), PAIRS, COLORS):
-            ax.plot(entry["x"], entry["sigma_deg"][pair], "o-", markersize=2.5, color=color, label=label)
-        ax.set(xlabel=xlabel, ylabel="D-term pair σ (deg)")
-        ax.legend(frameon=False)
-        grid(ax)
-    entry = entries["2d"]
+    """entries['1d']: dict(x, sigma_deg [2, n], correlation [2, n, n], separation [n, n])."""
+    fig, axes = plt.subplots(1, 2, figsize=(6.5, 3.05), layout="constrained")
+    entry = entries["1d"]
+    for pair, label, color in zip(range(2), PAIRS, COLORS):
+        axes[0].plot(entry["x"], entry["sigma_deg"][pair], "o-", markersize=3.0, color=color, label=label)
+    axes[0].set(
+        xlabel="Position angle (deg E of N)",
+        ylabel="D-term pair σ (deg)",
+        title="(a) Selected azimuthal sectors",
+    )
+    axes[0].legend(frameon=False)
+    grid(axes[0])
     iu = np.triu_indices(len(entry["x"]), 1)
     for pair, label, color in zip(range(2), PAIRS, COLORS):
-        axes[2].scatter(
+        axes[1].scatter(
             entry["separation"][iu],
             np.abs(entry["correlation"][pair][iu]),
-            s=7,
+            s=10,
             facecolors="none",
             edgecolors=color,
-            linewidths=0.55,
-            alpha=0.55,
+            linewidths=0.65,
+            alpha=0.65,
             label=label,
             rasterized=False,
         )
-    axes[2].set(xlabel="Pixel separation (μas)", ylabel=r"$|\rho_{ij}|$", ylim=(-0.025, 1.025))
-    grid(axes[2])
-    for ax, title in zip(
-        axes, ("(a) 1D selected apertures", "(b) 2D selected pixels", "(c) 2D pair correlations")
-    ):
-        ax.set_title(title)
+    axes[1].set(
+        xlabel="Angular separation ΔΦ (deg)",
+        ylabel=r"$|\rho_{ij}|$",
+        ylim=(-0.025, 1.025),
+        title="(b) Sector pair correlations",
+    )
+    axes[1].legend(frameon=False, loc="upper right")
+    grid(axes[1])
     save(fig, out, "observational_uncertainty")
 
 
 def data_vs_model(out, entries, alpha, sector_spacing):
-    """entries[dim]: dict(x, data_deg [2, n], sigma_deg [2, n], prediction_deg [2, n])."""
-    fig, axes = plt.subplots(2, 2, figsize=(6.5, 4.5), layout="constrained", sharey=True)
-    fit_label = f"Saved grid fit, α = {alpha:.2f}"
-    for column, dim in enumerate(("1d", "2d")):
-        entry = entries[dim]
-        x, n = entry["x"], len(entry["x"])
-        for pair, label, ax in zip(range(2), PAIRS, axes[:, column]):
-            ax.axhline(0, color=".5", linewidth=0.8)
-            ax.errorbar(
-                x,
-                entry["data_deg"][pair],
-                yerr=entry["sigma_deg"][pair],
-                fmt="o",
-                markersize=3,
-                capsize=1.8,
-                linewidth=0.8,
-                color=COLORS[0],
-                label="Observed ± marginal σ",
+    """entries['1d']: dict(x, data_deg [2, n], sigma_deg [2, n], prediction_deg [2, n])."""
+    fig, axes = plt.subplots(1, 2, figsize=(6.5, 3.0), layout="constrained", sharey=True)
+    fit_label = f"Best fit, α = {alpha:.2f}"
+    entry = entries["1d"]
+    x, n = entry["x"], len(entry["x"])
+    gaps = np.flatnonzero(np.diff(x) > sector_spacing) + 1
+    for pair, label, ax in zip(range(2), PAIRS, axes):
+        ax.axhline(0, color=".5", linewidth=0.8)
+        ax.errorbar(
+            x,
+            entry["data_deg"][pair],
+            yerr=entry["sigma_deg"][pair],
+            fmt="o",
+            markersize=3,
+            capsize=1.8,
+            linewidth=0.8,
+            color=COLORS[0],
+            label="Observed ± marginal σ",
+        )
+        # Do not bridge gaps between non-adjacent selected sectors.
+        for k, indices in enumerate(np.split(np.arange(n), gaps)):
+            ax.plot(
+                x[indices],
+                entry["prediction_deg"][pair, indices],
+                "s-",
+                markersize=2.5,
+                color=COLORS[1],
+                label=fit_label if k == 0 else None,
             )
-            if dim == "1d":
-                # Do not bridge gaps between non-adjacent selected sectors.
-                gaps = np.flatnonzero(np.diff(x) > sector_spacing) + 1
-                for k, indices in enumerate(np.split(np.arange(n), gaps)):
-                    ax.plot(
-                        x[indices],
-                        entry["prediction_deg"][pair, indices],
-                        "s-",
-                        markersize=2.5,
-                        color=COLORS[1],
-                        label=fit_label if k == 0 else None,
-                    )
-            else:
-                ax.plot(x, entry["prediction_deg"][pair], "s", markersize=3, color=COLORS[1], label=fit_label)
-            ax.set_title(f"{dim.upper()}, {label} ({n} features)")
-            ax.set_ylabel("ΔEVPA (deg)")
-            grid(ax)
-            if pair == 1:
-                ax.set_xlabel("Position angle (deg E of N)" if dim == "1d" else "Selected pixel index")
-        axes[0, column].legend(frameon=False, fontsize=8)
+        ax.set_title(f"{label} ({n} sectors)")
+        ax.set_xlabel("Position angle (deg E of N)")
+        grid(ax)
+    axes[0].set_ylabel("ΔEVPA (deg)")
+    axes[0].legend(frameon=False, fontsize=8)
     save(fig, out, "data_vs_model")
 
 
 def limits(out, results, features):
-    """results[(data, mode, dim)] = (alphas, c95); data in {'observed', 'zero-data'}."""
-    fig, axes = plt.subplots(1, 2, figsize=(6.5, 3.3), layout="constrained", sharey=True)
-    for ax, dim in zip(axes, ("1d", "2d")):
-        for mode, color in zip(MODES, COLORS):
-            for data, style in (("observed", "-"), ("zero-data", "--")):
-                alphas, c95 = results[(data, mode, dim)]
-                ax.plot(
-                    alphas,
-                    c95,
-                    linestyle=style,
-                    color=color,
-                    marker="o" if data == "observed" else None,
-                    markersize=3,
-                )
-        ax.set(yscale="log", xlabel=r"$\alpha$", title=f"{dim.upper()}: {features[dim]} selected features")
-        ax.set_xticks([0.1, 0.2, 0.3, 0.4])
-        grid(ax)
-    axes[0].set_ylabel("$c_{95}$ (dimensionless)")
-    axes[0].legend(
-        [Line2D([], [], color=c) for c in COLORS], MODE_LABELS, loc="upper right", frameon=False, fontsize=8
+    """results[(data, mode, '1d')] = (alphas, c95); data in {'observed', 'zero-data'}."""
+    fig, ax = plt.subplots(figsize=(5.0, 3.3), layout="constrained")
+    for mode, color in zip(MODES, COLORS):
+        for data, style in (("observed", "-"), ("zero-data", "--")):
+            alphas, c95 = results[(data, mode, "1d")]
+            ax.plot(
+                alphas,
+                c95,
+                linestyle=style,
+                color=color,
+                marker="o" if data == "observed" else None,
+                markersize=3.2,
+            )
+    ax.set(
+        yscale="log",
+        xlabel=r"$\alpha$",
+        ylabel="$c_{95}$ (dimensionless)",
+        title=f"Azimuthal sectors ({features['1d']} selected)",
     )
-    axes[1].legend(
-        [Line2D([], [], color=".2", linestyle=s) for s in ("-", "--")],
-        ("Observed day differences", "Expected (zero data)"),
+    ax.set_xticks([0.1, 0.2, 0.3, 0.4])
+    grid(ax)
+    leg1 = ax.legend(
+        [Line2D([], [], color=c) for c in COLORS],
+        MODE_LABELS,
         loc="upper right",
         frameon=False,
+        fontsize=8,
+    )
+    ax.add_artist(leg1)
+    ax.legend(
+        [Line2D([], [], color=".2", linestyle=s) for s in ("-", "--")],
+        ("Observed", "Expected"),
+        loc="lower left",
+        frameon=False,
+        fontsize=8,
     )
     save(fig, out, "limits")
 

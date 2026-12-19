@@ -159,7 +159,7 @@ def test_invalid_values_rejected(config, path, value, match):
 
 def test_feature_thresholds_always_both_apply(config):
     assert config["analysis"]["features"] == dict(
-        intensity_fraction=0.1, polarization_fraction=0.2, min_radius_rg=2.0, pixel_stride=5,
+        intensity_fraction=0.1, polarization_fraction=0.2, min_radius_rg=2.0,
         sector_spacing_degrees=10, sector_offset_degrees=4, resultant_min=0.7)
     config["analysis"]["features"]["polarization_fraction"] = 0  # brightness-only selection
     validate(config)

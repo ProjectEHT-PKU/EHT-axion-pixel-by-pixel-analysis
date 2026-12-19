@@ -61,14 +61,16 @@ def test_two_emitter_formula_matches_direct_evaluation():
 def test_tables_are_complete_tabular_environments():
     alphas = [0.1, 0.3]
     results = {
-        f"observed-{m}-{d}": dict(alphas=alphas, c95=[123.4, 0.0991]) for d in ("1d", "2d") for m in MODES
+        f"observed-{m}-1d": dict(alphas=alphas, c95=[123.4, 0.0991]) for m in MODES
     }
-    table = paper.table_limits(results, {"1d": 24, "2d": 20})
-    assert table.startswith(r"\begin{tabular}{c ccc ccc}") and table.rstrip().endswith(r"\end{tabular}")
+    table = paper.table_limits(results, {"1d": 24})
+    assert table.startswith(r"\begin{tabular}{c ccc}") and table.rstrip().endswith(r"\end{tabular}")
     assert (
-        r"\multicolumn{3}{c}{24 sectors}" in table and "0.30 & 0.0991 &" in table and "0.10 & 123 &" in table
+        r"\multicolumn{3}{c}{24 azimuthal sectors}" in table
+        and "0.30 & 0.0991 &" in table
+        and "0.10 & 123 &" in table
     )
-    rows = {(d, m): (48 if d == "1d" else 40, 30.04, 25.66) for d in ("1d", "2d") for m in MODES}
+    rows = {("1d", m): (48, 30.04, 25.66) for m in MODES}
     chi2 = paper.table_chi2(rows)
     assert "Sectors & 48 & 30.0 & 30.0 & 30.0 & 25.7 & 25.7 & 25.7 \\\\" in chi2
     assert chi2.rstrip().endswith(r"\end{tabular}")
@@ -118,17 +120,12 @@ def data_root(tmp_path):
     n = config["shared"]["image"]["shape"]
     selected = {
         "1d": np.array([74, 84, 94, 144, 154]),
-        "2d": np.array([5 * 64 + 10, 30 * 64 + 30, 30 * 64 + 31]),
     }
     sections, results = dict(observations={}, background={}, cases={}), {}
     for d, idx in selected.items():
         k = len(idx)
         base = 0.01 * (np.eye(k) + 0.3)
-        coordinates = (
-            np.column_stack((idx, np.zeros(k)))
-            if d == "1d"
-            else np.column_stack((idx // 64, idx % 64)) * 1.875
-        )
+        coordinates = np.column_stack((idx, np.zeros(k)))
         sections["observations"][d] = dict(
             selected_indices=idx,
             coordinates=coordinates,
@@ -169,11 +166,6 @@ def data_root(tmp_path):
                 c95 = list(np.geomspace(100, 0.1, len(alphas)) * (1.5 if data == "observed" else 1))
                 results[f"{data}-{m}-{d}"] = dict(alphas=alphas, c95=c95, log10_c95=list(np.log10(c95)))
     b_vals = [0.03 * (a / 0.05) ** 1.75 for a in alphas]
-    for data in ("observed", "zero-data"):
-        c95_2d = results[f"{data}-cor_fixed_background-2d"]["c95"]
-        results[f"{data}-cor_fixed_background-2d"]["ga_max_rad"] = [
-            float(b * c / (2.0 * np.pi)) for b, c in zip(b_vals, c95_2d)
-        ]
     sections["observations"]["slepian_h3"] = dict(
         pixel_count=518, mode_count=11, dimension=33,
         shannon_number=9.26, demeaned_shannon_number=8.45, u_max_glambda=8.3,
@@ -316,8 +308,8 @@ def test_run_writes_one_complete_paper_directory(data_root, pinned_checkout):
     assert [name for name, _ in macros] == list(values)
     assert all(values[name]["tex"] == value and values[name]["source"] for name, value in macros)
     lookup = dict(macros)
-    assert lookup["NumSectors"] == "5" and lookup["NumPixelComponents"] == "6"
-    assert lookup["NumDtermCorrClosePixelsMin"] == "0.2"
+    assert lookup["NumSectors"] == "5" and lookup["NumSectorComponents"] == "10"
+    assert "NumPixels" not in lookup and "NumDtermCorrClosePixelsMin" not in lookup
     assert lookup["NumSectorAngles"] == r"$74^\circ$--$94^\circ$ and $144^\circ$--$154^\circ$"
     assert lookup["NumMinBranchDistanceSigma"] == "5.5"
     assert lookup["NumConditionSectorsPairOne"] == r"7.4\times10^{7}"
@@ -335,11 +327,11 @@ def test_run_writes_one_complete_paper_directory(data_root, pinned_checkout):
     assert lookup["NumModeNinePixels"] == "529"
     assert lookup["NumModeNineNullChiSqDof"] == "1.001"
     assert "NumLimitModeNineAlphaTen" in lookup and "NumLimitModeNineGaMaxAlphaTen" in lookup
-    assert "NumLimitTwoDCorBgGaMaxAlphaTen" in lookup
+    assert "NumLimitTwoDCorBgGaMaxAlphaTen" not in lookup
     assert (out / "table-modal-limits.tex").read_text().startswith(r"\begin{tabular}")
     assert values["NumWindowRadiusRg"]["source"] == paper.AXION_SOURCE
     assert (out / "table-limits.tex").read_text().startswith(r"\begin{tabular}")
-    assert r"\multicolumn{3}{c}{5 sectors}" in (out / "table-limits.tex").read_text()
+    assert r"\multicolumn{3}{c}{5 azimuthal sectors}" in (out / "table-limits.tex").read_text()
     with pytest.raises(FileExistsError):
         paper.main(["--data-root", str(data_root), "--no-env-file",
                     "--raptor-source-root", source_root(data_root)])

@@ -159,10 +159,10 @@ def selected_modal_background(
 
 
 def save_results(out, products, prepared, config, sigmas, identity):
-    """Run all six legacy 1D/2D cases plus the dense 9-mode H3 track, each with zero-data controls."""
+    """Run legacy 1D sector cases plus dense calibration-free H3 tracks, each with zero-data controls."""
     results, table = {}, []
     sections = dict(observations={}, background={}, cases={})
-    for dim in ('1d', '2d'):
+    for dim in ('1d',):
         alpha, amp, phase, _ = products[dim]
         selected, samples, coordinates, selection = prepared[dim]
         observed, zero_data, diagnostics = build_observations(
@@ -229,7 +229,7 @@ def save_results(out, products, prepared, config, sigmas, identity):
         pixel_size_uas = float(config['shared']['image']['fov_uas']) / float(config['shared']['image']['shape'])
         blur_fwhm_uas = float(config['shared']['image']['blur_fwhm_uas'])
         u_max_glambda = float(modal_cfg['u_max_glambda'])
-        bg_source = sigmas.get('mode9_h3', sigmas['2d'])
+        bg_source = sigmas['mode9_h3']
         bg_evpa = _load_modal_background_evpa(retained_indices, config, bg_source)
         modal_options = options_from_config(config, 0.0)
 
@@ -334,13 +334,13 @@ def save_results(out, products, prepared, config, sigmas, identity):
             writer.writeheader()
             writer.writerows(modal_table)
 
-    supported = [f'{mode}-{dim}' for dim in ('1d', '2d') for mode in MODES]
+    supported = [f'{mode}-1d' for mode in MODES]
     supported.extend(modal_tracks_run)
     primary_modal = 'slepian_h3' if 'slepian_h3' in modal_tracks_run else None
     report = dict(identity, results=results,
                   supported_cases=supported,
                   primary_modal_track=primary_modal,
-                  background_sigma_radians={k: v for k, v in sigmas.items() if k in ('1d', '2d')},
+                  background_sigma_radians={k: v for k, v in sigmas.items() if k == '1d'},
                   credibility=config['analysis']['inference']['credibility'],
                   response_model_variance_included=False,
                   warnings=['D-draw scatter is working covariance, not calibrated measurement noise.',
@@ -354,15 +354,16 @@ def save_results(out, products, prepared, config, sigmas, identity):
 
 
 def selected_background(dimension, selected, config, source):
-    """Pool lagged no-axion differences on exactly the final likelihood features.
+    """Pool lagged no-axion differences on the selected 1D azimuthal sectors.
 
-    1D integrates the unchanged theory aperture before selecting angular bins;
-    masking sparse 2D pixels before integration would define a different datum.
+    Integrates the unchanged theory aperture before selecting angular bins.
     No sqrt(2) correction: this sigma describes a day-pair difference directly.
     """
     from eht_axion.evpa import circular_difference
     from eht_axion.analysis.expected_signal import _integrate
 
+    if dimension != '1d':
+        raise ValueError("selected_background supports dimension='1d' only")
     maps = np.load(source['stokes'], mmap_mode='r', allow_pickle=False)
     n = config['shared']['image']['shape']
     if maps.ndim != 5 or maps.shape[1:] != (1, n, n, 4):
@@ -370,19 +371,10 @@ def selected_background(dimension, selected, config, source):
     lag = config['analysis']['background']['lag_frames']
     if lag >= len(maps):
         raise ValueError('Background lag exceeds the number of axion-off frames')
-    operator = None
-    if dimension == '1d':
-        operator = theory_aperture_operator(config)
+    operator = theory_aperture_operator(config)
     values = []
     for frame in maps:
-        frame = frame[0]
-        if dimension == '1d':
-            theta = _integrate(frame, operator)[selected]
-        else:
-            pixels = frame.reshape(-1, 4)[selected]
-            if np.any((pixels[:, 1] == 0) & (pixels[:, 2] == 0)):
-                raise ValueError('Undefined selected background EVPA')
-            theta = .5 * np.arctan2(pixels[:, 2], pixels[:, 1])
+        theta = _integrate(frame[0], operator)[selected]
         if not np.isfinite(theta).all():
             raise ValueError('No finite-only omission of selected background features allowed')
         values.append(theta)
@@ -434,7 +426,6 @@ def prepare_constraint_inputs(ensemble, expected, config, products):
     blurred EHT images (shared.image.blur_fwhm_uas, the same blur as the simulated images).
     """
     features = config['analysis']['features']
-    stride = features['pixel_stride']
     record = verify_stage(ensemble)
     if record['stage'] != 'eht:ensemble':
         raise ValueError('Unexpected EHT ensemble stage')
@@ -495,47 +486,35 @@ def prepare_constraint_inputs(ensemble, expected, config, products):
         mask &= np.isfinite(evpa_maps).all(axis=0).T
         masks.append(mask)
         data.append((evpa_maps, aperture))
-    row, col = np.indices((n, n))
     radius = np.hypot(east, north)
     physical_mask = ((radius >= features['min_radius_rg'] * physical_scale(config).angular_rg_uas)
         & (radius <= geometry['metadata']['radial_max_uas']))
     common = np.logical_and.reduce(masks) & physical_mask
     prepared = {}
-    for dim in ('1d', '2d'):
-        if dim == '1d':
-            finite = np.logical_and.reduce([np.isfinite(v).all(axis=0) for _, v in data])
-            sector = (np.arange(ANGULAR_BINS) % features['sector_spacing_degrees']
-                      == features['sector_offset_degrees'])
-            selected = np.flatnonzero(products[dim][3] & finite
-                & np.logical_and.reduce(angular_masks) & sector)
-            values = [np.asarray(aperture[:, selected], dtype=float) for _, aperture in data]
-            coords = selected[:, None].astype(float)
-        else:
-            valid = products[dim][3] & common & (row % stride == 0) & (col % stride == 0)
-            selected = np.flatnonzero(valid)
-            r, c = np.unravel_index(selected, (n, n))
-            native_r, native_c = c, r  # template [x, y] -> native [y, x]
-            values = []
-            for evpa_maps, _ in data:
-                values.append(np.asarray(evpa_maps[:, native_r, native_c], dtype=float))
-            coords = np.column_stack((east.ravel()[selected], north.ravel()[selected]))
-        if not len(selected):
-            raise ValueError(f'No initial {dim} features')
-        prepared[dim] = (selected, values, coords, dict(
-            intensity_fraction=features['intensity_fraction'],
-            polarization_fraction=features['polarization_fraction'],
-            min_radius_rg=features['min_radius_rg'], pixel_stride=stride,
-            angular_spacing=features['sector_spacing_degrees'],
-            angular_offset=features['sector_offset_degrees'],
-            coordinates='east/north uas; 1d template bin degrees',
-            no_evpa_alignment=True, adapter=dict(centering=CENTERING, resolution='blurred',
-                spatial='native[y,x] -> template[x,y]', template_axes='(-E,N)',
-                angular='sky bin k centred k degrees east of north',
-                sector_definition='aperture_operator quadrature on transposed per-draw Stokes, as for the '
-                                  'expected signal: EVPA 0.5 arg sum W I (Q+iU); selection by draw means of '
-                                  'sum W I and sum W I |P| / sum W I',
-                quadrature=geometry['aperturefit'], qu_rotation='none')))
-    # Dense 2D ring pixels (no pixel_stride thinning) for the 9-mode calibration-free H3 track.
+    finite = np.logical_and.reduce([np.isfinite(v).all(axis=0) for _, v in data])
+    sector = (np.arange(ANGULAR_BINS) % features['sector_spacing_degrees']
+              == features['sector_offset_degrees'])
+    selected = np.flatnonzero(products['1d'][3] & finite
+        & np.logical_and.reduce(angular_masks) & sector)
+    if not len(selected):
+        raise ValueError('No initial 1d features')
+    values = [np.asarray(aperture[:, selected], dtype=float) for _, aperture in data]
+    coords = selected[:, None].astype(float)
+    prepared['1d'] = (selected, values, coords, dict(
+        intensity_fraction=features['intensity_fraction'],
+        polarization_fraction=features['polarization_fraction'],
+        min_radius_rg=features['min_radius_rg'],
+        angular_spacing=features['sector_spacing_degrees'],
+        angular_offset=features['sector_offset_degrees'],
+        coordinates='1d template bin degrees',
+        no_evpa_alignment=True, adapter=dict(centering=CENTERING, resolution='blurred',
+            spatial='native[y,x] -> template[x,y]', template_axes='(-E,N)',
+            angular='sky bin k centred k degrees east of north',
+            sector_definition='aperture_operator quadrature on transposed per-draw Stokes, as for the '
+                              'expected signal: EVPA 0.5 arg sum W I (Q+iU); selection by draw means of '
+                              'sum W I and sum W I |P| / sum W I',
+            quadrature=geometry['aperturefit'], qu_rotation='none')))
+    # Dense 2D bright-ring pixels for the calibration-free H3 modal tracks.
     dense_valid = products['2d'][3] & common
     dense_selected = np.flatnonzero(dense_valid)
     if len(dense_selected) > 9:
@@ -547,7 +526,7 @@ def prepare_constraint_inputs(ensemble, expected, config, products):
         prepared['mode9_h3'] = (dense_selected, dense_values, dense_fid, dense_coords, dict(
             intensity_fraction=features['intensity_fraction'],
             polarization_fraction=features['polarization_fraction'],
-            min_radius_rg=features['min_radius_rg'], pixel_stride=1,
+            min_radius_rg=features['min_radius_rg'],
             basis=config['analysis']['modal']['basis'],
             temporal_scheme=config['analysis']['modal']['temporal_scheme'],
             coordinates='east/north uas (all valid bright-ring pixels)',
@@ -561,9 +540,9 @@ def prepare_constraint_inputs(ensemble, expected, config, products):
     cadence = input_cadence_hours(cube, config)
     background_inputs = [stokes_path, cube.parent / 'generated.json']
     sigmas = {dim: dict(stokes=str(stokes_path), cadence_hours=cadence)
-              for dim in ('1d', '2d', 'mode9_h3')}
+              for dim in ('1d', 'mode9_h3')}
     return prepared, inputs, dict(stage=record['stage'], centering=CENTERING,
-        background_selection='pooled scalar on legacy 1D/2D; stationary Matern-5/2 distance kernel on '
+        background_selection='pooled scalar on 1D sectors; stationary Matern-5/2 distance kernel on '
                              'slepian_h3/beam_h3; empirical diagonal on mode9_h3'), \
         sigmas, background_inputs
 
@@ -580,12 +559,11 @@ def run(args):
     identity = dict(schema='analysis-constraints',
                     scientific_profile=config,
                     resultant_min=features['resultant_min'], centering=CENTERING,
-                    pixel_stride=features['pixel_stride'],
                     ensemble=source_identity,
                     covariance='D-draw population scatter (independent days); analytical independent-day '
                                'H3 contrast covariance + stationary Matern-5/2 GRMHD distance kernel '
                                'on slepian_h3/beam_h3 (and diagonal reference on mode9_h3)',
-                    scope='Bayesian log-uniform credible constraints; legacy 1D/2D H2 + dense '
+                    scope='Bayesian log-uniform credible constraints; 1D azimuthal sectors (H2) + dense '
                           'calibration-free H3 tracks (primary slepian_h3, control beam_h3, ref mode9_h3)')
     inputs += source_inputs + background_inputs
     with stage_directory(args.output_root.resolve(), 'analysis:constraints',

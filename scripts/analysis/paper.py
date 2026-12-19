@@ -49,7 +49,6 @@ TICKS = dict(stride=4, intensity_fraction=0.1, polarization_fraction=0.2, length
 RADIAL_SAMPLE_RG = (5.0, 10.0, 20.0)  # radii of the radial-amplitude panel
 WINDOW_SAMPLE_RG = 20.0  # radius at which W(r) is quoted
 ORBIT_RADIUS_RG = 5.0  # radius of the quoted Newtonian orbital period
-CLOSE_SEPARATION_UAS = 15.0  # pixel pairs closer than this: quoted median |correlation|
 GROWTH_RATE_DENOMINATOR = 24.0  # omega_i = a alpha^9 / (24 t_g), leading order (Detweiler 1980)
 TWO_EMITTER = dict(
     left_ratio=0.7,
@@ -58,7 +57,7 @@ TWO_EMITTER = dict(
     check_phases=256,
     check_points=((0.7, 1.2, 0.8), (0.9, 1.5, 0.785), (0.4, 0.3, 2.0)),
 )
-DIMENSIONS = {"1d": "Sectors", "2d": "Pixels"}
+DIMENSIONS = {"1d": "Sectors"}
 MODE_WORDS = {"std": "Std", "cor": "Cor", "cor_fixed_background": "CorBg"}
 DATA_WORDS = {"observed": "Obs", "zero-data": "Zero"}
 YEAR_HOURS = 365.25 * 24
@@ -609,39 +608,14 @@ def add_observations(numbers, obs, info, background, config, branch_minimum):
                 f"results.npz observations/{dim}/pair_covariances",
                 f"median |correlation| between {dim} features, {label.lower()} over the two pairs",
             )
-        if dim == "2d":
-            coordinates = obs[dim]["coordinates"]
-            separation = np.linalg.norm(coordinates[:, None] - coordinates[None], axis=-1)[iu]
-            if not np.any(separation < CLOSE_SEPARATION_UAS):
-                raise ValueError(f"No selected pixel pair closer than {CLOSE_SEPARATION_UAS:g} uas")
-            close = [np.median(np.abs(c[iu])[separation < CLOSE_SEPARATION_UAS]) for c in correlation]
-            for label, value in (("Min", min(close)), ("Max", max(close))):
-                numbers.add(
-                    f"NumDtermCorrClosePixels{label}",
-                    f"{value:.1f}",
-                    value,
-                    "results.npz observations/2d/pair_covariances, coordinates",
-                    f"median |correlation| of pixels closer than {CLOSE_SEPARATION_UAS:g} uas, "
-                    f"{label.lower()} over pairs",
-                )
         conditions = np.asarray(info[dim]["pair_condition_numbers"], dtype=float)
-        if dim == "1d":
-            for k, value in enumerate(conditions):
-                numbers.add(
-                    f"NumConditionSectorsPair{word(k + 1)}",
-                    sci(value, 2),
-                    value,
-                    "results.npz observations/1d/pair_condition_numbers",
-                    f"condition number of the sector pair-{k + 1} covariance (math mode)",
-                )
-        else:
-            value = float(np.exp(np.mean(np.log(conditions))))
+        for k, value in enumerate(conditions):
             numbers.add(
-                "NumConditionPixelsOrder",
-                order(value),
+                f"NumConditionSectorsPair{word(k + 1)}",
+                sci(value, 2),
                 value,
-                "results.npz observations/2d/pair_condition_numbers",
-                "order of magnitude of the pixel pair condition numbers (math mode)",
+                "results.npz observations/1d/pair_condition_numbers",
+                f"condition number of the sector pair-{k + 1} covariance (math mode)",
             )
         largest = np.rad2deg(np.abs(obs[dim]["pair_differences"]).max())
         numbers.add(
@@ -977,7 +951,6 @@ def add_modal_summary(numbers, info, background, cases, results):
             "reduced null hypothesis chi^2/N of the 9-mode H3 fit",
         )
         m_res = results["observed-mode9_h3"]
-        leg_2d = results.get("observed-cor_fixed_background-2d", {})
         for idx, alpha in enumerate(m_res["alphas"]):
             aw = alpha_word(alpha)
             c_val = float(m_res["c95"][idx])
@@ -996,26 +969,17 @@ def add_modal_summary(numbers, info, background, cases, results):
                 "report.json results observed-mode9_h3 ga_max_rad",
                 f"9-mode H3 model-independent g_agamma*a_max (rad) at alpha={alpha:.2f} (math mode)",
             )
-            if "ga_max_rad" in leg_2d:
-                ga_2d = float(leg_2d["ga_max_rad"][idx])
-                numbers.add(
-                    f"NumLimitTwoDCorBgGaMax{aw}",
-                    sci(ga_2d, 2),
-                    ga_2d,
-                    "report.json results observed-cor_fixed_background-2d ga_max_rad",
-                    f"2D cor+bg model-independent g_agamma*a_max (rad) at alpha={alpha:.2f} (math mode)",
-                )
 
 
 def table_modal_limits(results):
     if "observed-slepian_h3" in results:
         s_obs = results["observed-slepian_h3"]
         b_obs = results.get("observed-beam_h3")
-        leg_2d = results.get("observed-cor_fixed_background-2d", {})
+        leg_1d = results.get("observed-cor_fixed_background-1d", {})
         lines = [
             r"\begin{tabular}{c cc c c}",
             r"\hline",
-            r" & \multicolumn{2}{c}{Main analysis} & Restoring-beam basis & Earlier method \\",
+            r" & \multicolumn{2}{c}{Main analysis} & Restoring-beam basis & Azimuthal sectors \\",
             r"$\alpha$ & $c_{95}$ & $g_{a\gamma\gamma} a_{\max}$ [rad] & $c_{95}$ & $c_{95}$ \\",
             r"\hline",
         ]
@@ -1025,7 +989,7 @@ def table_modal_limits(results):
                 sig(s_obs["c95"][idx], 3),
                 f"${sci(s_obs['ga_max_rad'][idx], 2)}$",
                 sig(b_obs["c95"][idx], 3) if b_obs is not None else "--",
-                sig(leg_2d["c95"][idx], 3) if "c95" in leg_2d else "--",
+                sig(leg_1d["c95"][idx], 3) if "c95" in leg_1d else "--",
             ]
             lines.append(" & ".join(row) + r" \\")
         lines += [r"\hline", r"\end{tabular}"]
@@ -1033,43 +997,22 @@ def table_modal_limits(results):
 
     m_obs = results["observed-mode9_h3"]
     m_zero = results.get("zero-data-mode9_h3")
-    leg_2d = results.get("observed-cor_fixed_background-2d", {})
-    has_2d_ga = "ga_max_rad" in leg_2d
-    if has_2d_ga:
-        lines = [
-            r"\begin{tabular}{c cc cc}",
-            r"\hline",
-            r" & \multicolumn{2}{c}{2D pixels (cor+bg)} & \multicolumn{2}{c}{9-mode H3 (cal-free)} \\",
-            r"$\alpha$ & $c_{95}$ & $g_{a\gamma\gamma} a_{\max}$ [rad] & "
-            r"$c_{95}$ & $g_{a\gamma\gamma} a_{\max}$ [rad] \\",
-            r"\hline",
+    lines = [
+        r"\begin{tabular}{c ccc}",
+        r"\hline",
+        r"$\alpha$ & $c_{95}$ (obs) & $c_{95}$ (zero-data) & "
+        r"$g_{a\gamma\gamma} a_{\max}$ [rad] \\",
+        r"\hline",
+    ]
+    for idx, alpha in enumerate(m_obs["alphas"]):
+        z_val = sig(m_zero["c95"][idx], 3) if m_zero is not None else "--"
+        row = [
+            f"{alpha:.2f}",
+            sig(m_obs["c95"][idx], 3),
+            z_val,
+            f"${sci(m_obs['ga_max_rad'][idx], 2)}$",
         ]
-        for idx, alpha in enumerate(m_obs["alphas"]):
-            row = [
-                f"{alpha:.2f}",
-                sig(leg_2d["c95"][idx], 3),
-                f"${sci(leg_2d['ga_max_rad'][idx], 2)}$",
-                sig(m_obs["c95"][idx], 3),
-                f"${sci(m_obs['ga_max_rad'][idx], 2)}$",
-            ]
-            lines.append(" & ".join(row) + r" \\")
-    else:
-        lines = [
-            r"\begin{tabular}{c ccc}",
-            r"\hline",
-            r"$\alpha$ & $c_{95}$ (obs) & $c_{95}$ (zero-data) & "
-            r"$g_{a\gamma\gamma} a_{\max}$ [rad] \\",
-            r"\hline",
-        ]
-        for idx, alpha in enumerate(m_obs["alphas"]):
-            z_val = sig(m_zero["c95"][idx], 3) if m_zero is not None else "--"
-            row = [
-                f"{alpha:.2f}",
-                sig(m_obs["c95"][idx], 3),
-                z_val,
-                f"${sci(m_obs['ga_max_rad'][idx], 2)}$",
-            ]
-            lines.append(" & ".join(row) + r" \\")
+        lines.append(" & ".join(row) + r" \\")
     lines += [r"\hline", r"\end{tabular}"]
     return "\n".join(lines) + "\n"
 
@@ -1078,17 +1021,14 @@ def table_modal_limits(results):
 def table_limits(results, features):
     alphas = results["observed-std-1d"]["alphas"]
     lines = [
-        r"\begin{tabular}{c ccc ccc}",
+        r"\begin{tabular}{c ccc}",
         r"\hline",
-        rf" & \multicolumn{{3}}{{c}}{{{features['1d']} sectors}}"
-        rf" & \multicolumn{{3}}{{c}}{{{features['2d']} pixels}} \\",
-        r"$\alpha$ & U & C & C+V & U & C & C+V \\",
+        rf" & \multicolumn{{3}}{{c}}{{{features['1d']} azimuthal sectors}} \\",
+        r"$\alpha$ & U & C & C+V \\",
         r"\hline",
     ]
     for index, alpha in enumerate(alphas):
-        values = [
-            sig(results[f"observed-{mode}-{dim}"]["c95"][index], 3) for dim in DIMENSIONS for mode in MODES
-        ]
+        values = [sig(results[f"observed-{mode}-1d"]["c95"][index], 3) for mode in MODES]
         lines.append(f"{alpha:.2f} & " + " & ".join(values) + r" \\")
     lines += [r"\hline", r"\end{tabular}"]
     return "\n".join(lines) + "\n"
@@ -1211,7 +1151,7 @@ def run(args):
     amplitude_deg = np.rad2deg(response["amplitude"] * per_c)
     expected_arrays = npz(expected / "expected.npz")
     j = {d: int(np.flatnonzero(np.isclose(expected_arrays[f"{d}/alphas"], PAPER_ALPHA))[0])
-         for d in DIMENSIONS}
+         for d in ("1d", "2d")}
     sector_mean = np.rad2deg(expected_arrays["1d/amplitude_mean"][j["1d"]] * per_c)
     sector_fraction = (
         expected_arrays["1d/amplitude_std"][j["1d"]] / expected_arrays["1d/amplitude_mean"][j["1d"]]
@@ -1292,7 +1232,6 @@ def run(args):
             radial_sample_rg=RADIAL_SAMPLE_RG,
             window_sample_rg=WINDOW_SAMPLE_RG,
             orbit_radius_rg=ORBIT_RADIUS_RG,
-            close_separation_uas=CLOSE_SEPARATION_UAS,
             growth_rate_denominator=GROWTH_RATE_DENOMINATOR,
             two_emitter={k: v for k, v in TWO_EMITTER.items()},
         ),
@@ -1332,12 +1271,13 @@ def run(args):
             entries = {}
             for d in DIMENSIONS:
                 sigma, correlation = dterm_statistics(obs[d])
-                coordinates = obs[d]["coordinates"]
+                angles = obs[d]["coordinates"][:, 0]
+                diff = np.abs(angles[:, None] - angles[None, :])
                 entries[d] = dict(
-                    x=coordinates[:, 0] if d == "1d" else np.arange(1, features[d] + 1),
+                    x=angles,
                     sigma_deg=np.rad2deg(sigma),
                     correlation=correlation,
-                    separation=np.linalg.norm(coordinates[:, None] - coordinates[None], axis=-1),
+                    separation=np.minimum(diff, 360.0 - diff),
                 )
             figures.observational_uncertainty(figure_dir, entries)
             fits = {}

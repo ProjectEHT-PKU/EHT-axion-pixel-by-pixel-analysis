@@ -142,8 +142,7 @@ pixi run python -c "from eht_axion.experiment import read_experiment; read_exper
 | `aperture.radial_max_fraction` | `1.0` | – | 孔径外半径 $r_{\max}$ 占半视场（$60\,\mu\mathrm{as}$）的比例（$\in (0, 1]$） | `analysis_geometry` → `aperture_operator`、2D 半径掩码 |
 | `features.intensity_fraction` | `0.1` | – | 当日平均亮度相对于当日最大值的最低比例阈值（$\in [0, 1)$） | `constraints.py` |
 | `features.polarization_fraction` | `0.2` | – | 当日平均偏振亮度相对于当日最大值的最低比例阈值（$\in [0, 1)$；取 `0` 时仅按亮度筛选） | `constraints.py` |
-| `features.min_radius_rg` | `2.0` | $r_g$ | 2D 像素特征距图像中心的内半径截断（$7.64\,\mu\mathrm{as}$） | `constraints.py` |
-| `features.pixel_stride` | `5` | 像素 | 2D 像素特征在两个空间轴上的降采样步长 | `constraints.py` |
+| `features.min_radius_rg` | `2.0` | $r_g$ | 致密 2D 亮环像素距图像中心的内半径截断（$7.64\,\mu\mathrm{as}$） | `constraints.py` |
 | `features.sector_spacing_degrees` | `10` | $\mathrm{deg}$ | 候选 1D 扇区之间的角度间隔（$\in [1, 360]$） | `constraints.py`、`paper.py` |
 | `features.sector_offset_degrees` | `4` | $\mathrm{deg}$ | 起始扇区的北偏东角度下标（$4^\circ, 14^\circ, \dots, 354^\circ$；$\in [0, \text{spacing}-1]$） | `constraints.py` |
 | `features.resultant_min` | `0.7` | – | 全部四天要求的圆合成长度（circular resultant length）$R = \lvert\langle e^{2i\chi}\rangle\rvert \in (0, 1]$ 下限 | `build_observations` |

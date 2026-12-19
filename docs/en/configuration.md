@@ -142,8 +142,7 @@ The compact zero-baseline flux density (`zbl_jy = 0.50` Jy) matches the 2023-D01
 | `aperture.radial_max_fraction` | `1.0` | – | Fraction $\in (0, 1]$ of the half-FOV ($60\,\mu\mathrm{as}$) defining the outer aperture radius $r_{\max}$ | `analysis_geometry` → `aperture_operator`, 2D radius mask |
 | `features.intensity_fraction` | `0.1` | – | Minimum daily mean brightness relative to the daily maximum ($\in [0, 1)$) | `constraints.py` |
 | `features.polarization_fraction` | `0.2` | – | Minimum daily mean polarized brightness relative to the daily maximum ($\in [0, 1)$; `0` selects by intensity only) | `constraints.py` |
-| `features.min_radius_rg` | `2.0` | $r_g$ | Inner radius cut ($7.64\,\mu\mathrm{as}$) for 2D pixel features | `constraints.py` |
-| `features.pixel_stride` | `5` | pixels | Subsampling stride along both spatial axes for 2D pixel features | `constraints.py` |
+| `features.min_radius_rg` | `2.0` | $r_g$ | Inner radius cut ($7.64\,\mu\mathrm{as}$) for dense 2D bright-ring pixels | `constraints.py` |
 | `features.sector_spacing_degrees` | `10` | $\mathrm{deg}$ | Angular spacing between candidate 1D sectors ($\in [1, 360]$) | `constraints.py`, `paper.py` |
 | `features.sector_offset_degrees` | `4` | $\mathrm{deg}$ | Starting sector index east of north ($4^\circ, 14^\circ, \dots, 354^\circ$; $\in [0, \text{spacing}-1]$) | `constraints.py` |
 | `features.resultant_min` | `0.7` | – | Minimum circular resultant length $R = \lvert\langle e^{2i\chi}\rangle\rvert \in (0, 1]$ required on all four days | `build_observations` |

@@ -69,8 +69,8 @@ $$
 
 `prepare_constraint_inputs` 将每天的 EHT 系综图 `[y, x]` 转置为预期信号轴序 `[x, y]`（核对网格坐标完全一致），并在不查看日间 EVPA 差值大小的前提下筛选特征：
 
-- **2D 像素特征**必须满足：预期信号有效；距网格中心的径向距离落在 $[\texttt{min\_radius\_rg}, r_{\max}] = [7.64\,\mu\mathrm{as}, 60\,\mu\mathrm{as}]$ 之内；两个空间下标均为 `pixel_stride`（`5`）的整数倍；在全部四天的全部 1000 次抽样中 EVPA 均有限；且在全部四天中，系综平均 Stokes 图满足 $I \ge 0.1\,I_{\max}$（`intensity_fraction`）和 $\lvert P\rvert \ge 0.2\,\lvert P\rvert_{\max}$（`polarization_fraction`）。
-- **1D 扇区特征**为满足 $k \equiv 4 \pmod{10}$（即 $4^\circ, 14^\circ, \dots, 354^\circ$；`sector_offset_degrees`、`sector_spacing_degrees`）的候选扇区，并要求：预期信号有效；扇区 EVPA $\chi_k$ 在全部四天的每次抽样中均有限；且在全部四天中，抽样均值满足 $\bar{B}_k \ge 0.1\max_j \bar{B}_j$ 和 $\overline{\langle\mathcal{P}\rangle}_k \ge 0.2\max_j \overline{\langle\mathcal{P}\rangle}_j$。
+- **致密 2D 亮环像素**（用于免定标 `H3` 模态分析）必须满足：预期信号有效；距网格中心的径向距离落在 $[\texttt{min\_radius\_rg}, r_{\max}] = [7.64\,\mu\mathrm{as}, 60\,\mu\mathrm{as}]$ 之内；在全部四天的全部 1000 次抽样中 EVPA 均有限；且在全部四天中，系综平均 Stokes 图满足 $I \ge 0.1\,I_{\max}$（`intensity_fraction`）和 $\lvert P\rvert \ge 0.2\,\lvert P\rvert_{\max}$（`polarization_fraction`）。
+- **1D 方位角扇区特征**（用于早期方法对照）为满足 $k \equiv 4 \pmod{10}$（即 $4^\circ, 14^\circ, \dots, 354^\circ$；`sector_offset_degrees`、`sector_spacing_degrees`）的候选扇区，并要求：预期信号有效；扇区 EVPA $\chi_k$ 在全部四天的每次抽样中均有限；且在全部四天中，抽样均值满足 $\bar{B}_k \ge 0.1\max_j \bar{B}_j$ 和 $\overline{\langle\mathcal{P}\rangle}_k \ge 0.2\max_j \overline{\langle\mathcal{P}\rangle}_j$。
 
 随后 `build_observations`（`eht_axion/analysis/observations.py`）仅保留在全部四天中抽样圆合成长度（circular resultant length）$R = \lvert\langle e^{2i\chi}\rangle\rvert$ 均不低于 `resultant_min`（$0.7$）的特征。
 
@@ -91,7 +91,7 @@ $$
 
 $C_1$ 与 $C_2$ 都必须在不加任何正则化项的条件下通过 Cholesky 正定分解。代码同时报告距离 $\pm\pi/2$ 分支割线的距离（以边缘标准差 $\sigma$ 为单位的 $\pi/2 - \lvert d\rvert$）与特征值条件数作为诊断量，但不据此剔除特征。
 
-**GRMHD 背景散布（`selected_background`）：** 严格在最终选定的 1D 或 2D 特征集合上，从 `background.npy` 的 141 帧无轴子图像中提取 EVPA 时间序列 $\theta_t$，并在滞后帧数 $L =$ `analysis.background.lag_frames`（$3$ 帧 $= 3\,t_g = 26.68\,\mathrm{h}$，帧间隔由 BHAC 尾部时间给出）处计算差分 $\Delta_t = \operatorname{wrap}_\pi(\theta_{t+L} - \theta_t)$。将全部选定特征和帧对合并，求去中心化总体标准差：
+**GRMHD 背景散布（`selected_background`）：** 严格在最终选定的 1D 方位角扇区集合上，从 `background.npy` 的 141 帧无轴子图像中提取 EVPA 时间序列 $\theta_t$，并在滞后帧数 $L =$ `analysis.background.lag_frames`（$3$ 帧 $= 3\,t_g = 26.68\,\mathrm{h}$，帧间隔由 BHAC 尾部时间给出）处计算差分 $\Delta_t = \operatorname{wrap}_\pi(\theta_{t+L} - \theta_t)$。将全部选定扇区和帧对合并，求去中心化总体标准差：
 
 $$
 \sigma_{\mathrm{bg}} = \sqrt{\bigl\langle(\Delta - \langle\Delta\rangle)^2\bigr\rangle},
@@ -132,8 +132,8 @@ $$
 
 ### 致密 9 模免定标 `H3` 分析轨道（`eht_axion/analysis/modal.py`）
 
-在完整保留传统 `1D` 与 `2D`（`H2`）轨道（供与历史论文直接对比）的同时，`scripts/analysis/constraints.py` 并行评估致密亮环免定标 `mode9_h3` 轨道：
-- **9 模免定标空间基底**：保留亮环上全部有效且集中的像素（不做 `pixel_stride` 稀疏抽样），将 9 个去均值径向–方位角光滑函数 $\{\cos\varphi, \sin\varphi, \cos 2\varphi, \sin 2\varphi, r, r\cos\varphi, r\sin\varphi, r\cos 2\varphi, r\sin 2\varphi\}$ 经 QR 正交化为 $B_9$（满足 $B_9^\top B_9 = I_9$ 且 $B_9^\top \mathbf{1} = \mathbf{0}$），对任意逐日全局 EVPA 定标漂移与静态外部法拉第旋转屏严格免疫。
+在保留传统 `1D` 方位角扇区（`H2`）轨道（供与早期文献对照）的同时，`scripts/analysis/constraints.py` 并行评估致密亮环免定标 `H3` 轨道（`slepian_h3`、`beam_h3`、`mode9_h3`）：
+- **免定标空间基底**：保留亮环上全部有效且集中的像素，投影到零均值二维带限 Slepian 基底（`slepian_h3`）、恢复波束基底（`beam_h3`）或 9 模 QR 正交基底（`mode9_h3`），对任意逐日全局 EVPA 定标漂移与静态外部法拉第旋转屏严格免疫。
 - **`H3` 三差分独立日观测协方差**：在全部 3 个相邻日间差分（`Apr 6-5`、`Apr 10-6`、`Apr 11-10`，共 $27$ 维）上，由各日圆均值 EVPA 构造观测向量，并由各日独立 1000 抽样（先相对当日圆均值解缠绕再投影，避免分支跳变）解析组装精确块三对角协方差 $C_{\mathrm{obs}} = (H_3 \otimes I_9)\,\mathrm{blkdiag}(C_{95}, C_{96}, C_{100}, C_{101})\,(H_3 \otimes I_9)^\top$。
 - **逐模态/逐时间块经验对角 GRMHD 背景**：基于原始多历元帧偏移 `[0, 3, 15, 18]` 计算 27 维 `H3` 滑窗投影，直接取每一维的经验样本方差构成对角阵 $C_{\mathrm{bg}} = \operatorname{diag}(\operatorname{Var}(W))$，简洁自然地反映不同空间模态与 1 天/4 天时间跨度的湍流方差差异，零额外超参数。
 - **统一的 `log-uniform` 后验与模型无关上限**：采用与原 PRL 1D/2D 轨道完全一致的 `log-uniform` 贝叶斯 95% 上限 $c_{95}$，并同步换算不依赖超辐射饱和模型 $b(\alpha)$ 的直接观测量上限 $g_{a\gamma\gamma}\,a_{\max} = b(\alpha)\,c_{95}/(2\pi)$（$\mathcal{L}_{\mathrm{int}} = -\frac{1}{2}g_{a\gamma\gamma}\,a\,F\tilde{F}$），写入 `constraints_modal.csv` 与 `table-modal-limits.tex`。
@@ -145,4 +145,4 @@ $$
 - `numbers.tex` 与 `numbers.json`（模式 `analysis-paper-numbers`）：不含阿拉伯数字的 `\newcommand{\Num...}{...}` LaTeX 宏定义，以及对应的未舍入原值和数据来源；
 - `table-limits.tex` 与 `table-chi2.tex`：观测上限 $c_{95}$ 表以及 `PAPER_ALPHA = 0.30` 处的 $\chi^2$ 完整 `tabular` 环境。
 
-展示参数（`PAPER_ALPHA = 0.30`、`PAPER_SNAPSHOT_LABEL = 2300`、EVPA 偏振短线参数、径向取样半径 `5, 10, 20` $r_g$、近邻像素对阈值 `15` $\mu\mathrm{as}$ 以及双发射源检验参数）全部记录在阶段清单中，径向窗口函数 $W(r) = \exp[-(r/r_w)^n]$ 则直接从 `RAPTOR` 工作副本（`--raptor-source-root` / `EHT_RAPTOR_SOURCE_ROOT`）的 `src/axion.c` 解析，该工作副本必须洁净地处于 `raptor.source.commit`（提交号即标识该文件，因此它不作为阶段输入）。径向表依次取自 `--radial-low` / `--radial-high`、[输入目录布局](data-layout.md#输入目录布局)或 `raptor/plan.json` 中记录的路径，且必须与计划中记录的 SHA-256 一致。
+展示参数（`PAPER_ALPHA = 0.30`、`PAPER_SNAPSHOT_LABEL = 2300`、EVPA 偏振短线参数、径向取样半径 `5, 10, 20` $r_g$ 以及双发射源检验参数）全部记录在阶段清单中，径向窗口函数 $W(r) = \exp[-(r/r_w)^n]$ 则直接从 `RAPTOR` 工作副本（`--raptor-source-root` / `EHT_RAPTOR_SOURCE_ROOT`）的 `src/axion.c` 解析，该工作副本必须洁净地处于 `raptor.source.commit`（提交号即标识该文件，因此它不作为阶段输入）。径向表依次取自 `--radial-low` / `--radial-high`、[输入目录布局](data-layout.md#输入目录布局)或 `raptor/plan.json` 中记录的路径，且必须与计划中记录的 SHA-256 一致。

@@ -8,7 +8,7 @@ Computes and records in JSON every supplementary check quoted in the manuscript:
   5. Spatial background kernel sensitivity: Matern-3/2 and Gaussian vs Matern-5/2.
   6. Empirical GRMHD cross-block correlations on the 123 H3 windows and stationary temporal-lag
      covariance sensitivity (evaluated with shared spatial correlation length so C_bg is strictly SPD).
-  7. Step-by-step decomposition from legacy 2D sparse-pixel H2 (cor+bg) to primary Slepian H3 at alpha=0.30
+  7. Step-by-step decomposition from the 24-sector azimuthal H2 (cor+bg) analysis to Slepian H3 at alpha=0.30
      (including reverse-order check: dropping the 0-mode before replacing the scalar background).
   8. Exact 141-snapshot discrete template mixture check directly on the Slepian H3 likelihood at alpha=0.30.
   9. Primary Slepian H3 summary statistics (Delta chi^2_max, zero-data c_95, observed/zero-data ratios,
@@ -335,17 +335,19 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
         },
     }
 
-    # 7. Exact 4-step decomposition at alpha=0.30 from legacy 2D (cor+bg) -> Slepian H3
+    # 7. Exact 4-step decomposition at alpha=0.30 from 24 azimuthal sectors (cor+bg) -> Slepian H3
     u_const = np.full((len(ret_idx), 1), 1.0 / np.sqrt(len(ret_idx)))
     B12 = np.hstack([u_const, B11])
-    sig_leg_rad = float(rep["background"]["2d"]["sigma_radians"])
-    r_d1, _, _, _ = eval_cfg(B12, H2, bg_cov_override=(sig_leg_rad ** 2) * np.eye(24))
+    bg_diff_lag3 = circular_difference(bg_evpa[3:], bg_evpa[:-3])
+    sig_dense_scalar_rad = float(np.std(bg_diff_lag3 - np.mean(bg_diff_lag3), ddof=0))
+    r_d1, _, _, _ = eval_cfg(B12, H2, bg_cov_override=(sig_dense_scalar_rad ** 2) * np.eye(24))
     r_d2, _, _, _ = eval_cfg(B12, H2)
     r_d3, _, _, _ = eval_cfg(B11, H2)
-    r_d1_zeromean, _, _, _ = eval_cfg(B11, H2, bg_cov_override=(sig_leg_rad ** 2) * np.eye(22))
+    r_d1_zeromean, _, _, _ = eval_cfg(B11, H2, bg_cov_override=(sig_dense_scalar_rad ** 2) * np.eye(22))
     decomp_30 = {
         "alpha": 0.30,
-        "legacy_19pix_H2_0mode_scalar": float(rep["results"]["observed-cor_fixed_background-2d"]["c95"][a30]),
+        "legacy_24sec_H2_0mode_scalar": float(rep["results"]["observed-cor_fixed_background-1d"]["c95"][a30]),
+        "dense_518pix_scalar_bg_sigma_deg": round(float(np.degrees(sig_dense_scalar_rad)), 2),
         "dense_518pix_Slepian12_0mode_H2_scalar": float(r_d1["c95"][a30]),
         "dense_518pix_Slepian12_0mode_H2_matern52": float(r_d2["c95"][a30]),
         "dense_518pix_Slepian11_zeromean_H2_matern52": float(r_d3["c95"][a30]),

@@ -177,19 +177,21 @@ def test_native_east_feature_transpose_and_no_second_aperture_roll(tmp_path, mon
     monkeypatch.setattr(driver, 'verify_stage', lambda path, **kw: records[path])
     monkeypatch.setattr(driver, 'require_declared_outputs', lambda *args: None)
     valid2d = np.zeros((64, 64), dtype=bool)
-    valid2d[20, 35] = True
+    valid2d[20, 30:42] = True
     products = {'1d': (None, None, None, np.ones(360, dtype=bool)),
                 '2d': (None, None, None, valid2d)}
     prepared, _, _, sigmas, background_inputs = driver.prepare_constraint_inputs(
         ensemble, theory, config, products)
     assert cadences == [delivered]
     assert sigmas == {dim: dict(stokes=str(theory / 'background.npy'), cadence_hours=8.)
-                      for dim in ('1d', '2d', 'mode9_h3')}
+                      for dim in ('1d', 'mode9_h3')}
     assert delivered.parent / 'generated.json' in background_inputs
-    selected, daily, coords, _ = prepared['2d']
-    np.testing.assert_array_equal(selected, [20 * 64 + 35])
-    np.testing.assert_allclose(daily[0], .002 * 35 + .004 * 20)
-    np.testing.assert_allclose(coords, [[-grid[20], grid[35]]])
+    assert '2d' not in prepared
+    dense_sel, dense_daily, _, dense_coords, _ = prepared['mode9_h3']
+    assert 20 * 64 + 35 in dense_sel
+    pos = int(np.flatnonzero(dense_sel == 20 * 64 + 35)[0])
+    np.testing.assert_allclose(dense_daily[0][:, pos], .002 * 35 + .004 * 20)
+    np.testing.assert_allclose(dense_coords[pos], [-grid[20], grid[35]])
     from eht_axion.analysis.expected_signal import _integrate
     expected = _integrate(maps.transpose(1, 0, 2), driver.theory_aperture_operator(config))
     indices = prepared['1d'][0]
@@ -217,9 +219,7 @@ def test_options_bind_actual_physical_scale_and_new_background():
             driver.options_from_config(config, sigma)
 
 
-@pytest.mark.parametrize('dimension', ['1d', '2d'])
-def test_selected_background_exact_feature_domain(tmp_path, monkeypatch, dimension):
-
+def test_selected_background_exact_feature_domain(tmp_path, monkeypatch):
     config = driver.read_experiment()
     values = np.array([[0., 0.], [.01, .02], [.02, .03], [.05, .07], [.08, .12]])
     chi = np.zeros((5, 64, 64))
@@ -228,18 +228,16 @@ def test_selected_background_exact_feature_domain(tmp_path, monkeypatch, dimensi
     maps[:, 0, ..., 1], maps[:, 0, ..., 2] = np.cos(2 * chi), np.sin(2 * chi)
     path = tmp_path / 'background.npy'
     np.save(path, maps)
-    selected = np.array([20 * 64 + 35, 30 * 64 + 40])
-    if dimension == '1d':
-        selected = np.array([4, 14])
-        import eht_axion.analysis.expected_signal as pol
-        monkeypatch.setattr(driver, 'theory_aperture_operator', lambda config: None)
-        def integrated(frame, operator):
-            out = np.zeros(360)
-            out[94] = .5 * np.arctan2(frame[20, 35, 2], frame[20, 35, 1])
-            out[104] = .5 * np.arctan2(frame[30, 40, 2], frame[30, 40, 1])
-            return out
-        monkeypatch.setattr(pol, 'integrate_stokes', integrated)
-    sigma, meta = driver.selected_background(dimension, selected, config,
+    selected = np.array([4, 14])
+    import eht_axion.analysis.expected_signal as pol
+    monkeypatch.setattr(driver, 'theory_aperture_operator', lambda config: None)
+    def integrated(frame, operator):
+        out = np.zeros(360)
+        out[94] = .5 * np.arctan2(frame[20, 35, 2], frame[20, 35, 1])
+        out[104] = .5 * np.arctan2(frame[30, 40, 2], frame[30, 40, 1])
+        return out
+    monkeypatch.setattr(pol, 'integrate_stokes', integrated)
+    sigma, meta = driver.selected_background('1d', selected, config,
         dict(stokes=str(path), cadence_hours=8.))
     expected = values[3:] - values[:-3]
     assert sigma == pytest.approx(expected.std(ddof=0)) and meta['sigma_radians'] == sigma
@@ -248,16 +246,16 @@ def test_selected_background_exact_feature_domain(tmp_path, monkeypatch, dimensi
     assert 'source_unmasked_sigma' not in meta
     assert meta['sqrt2_correction'] is False
     assert meta['lag_hours'] == 24
+    with pytest.raises(ValueError, match="dimension='1d'"):
+        driver.selected_background('2d', selected, config, dict(stokes=str(path), cadence_hours=8.))
 
 
-def test_save_all_six_cases_and_zero_data_control(tmp_path, monkeypatch):
+def test_save_sector_cases_and_zero_data_control(tmp_path, monkeypatch):
     config = driver.read_experiment()
     data, _ = samples()
     alphas = np.array(config['shared']['alphas'])
-    products, prepared = {}, {}
-    for dim in ('1d', '2d'):
-        products[dim] = (alphas, {}, {}, None)
-        prepared[dim] = (np.array([4, 14]), data, np.array([[1., 2.], [3., 4.]]), {'synthetic': True})
+    products = {'1d': (alphas, {}, {}, None)}
+    prepared = {'1d': (np.array([4, 14]), data, np.array([[4.], [14.]]), {'synthetic': True})}
     calls = []
 
     def calculate(obs, amp, phase, *, alphas, dimension, mode, options):
@@ -269,23 +267,23 @@ def test_save_all_six_cases_and_zero_data_control(tmp_path, monkeypatch):
     monkeypatch.setattr(driver, 'selected_background',
                         lambda dim, selected, config, source: (source['s'], dict(sigma_radians=source['s'])))
     report = driver.save_results(tmp_path, products, prepared, config,
-                                  {'1d': dict(s=.02), '2d': dict(s=.03)}, {'resultant_min': .7})
-    assert len(calls) == 12
-    assert len(report['supported_cases']) == 6
-    assert len(report['results']) == 12
+                                  {'1d': dict(s=.02)}, {'resultant_min': .7})
+    assert len(calls) == 6
+    assert len(report['supported_cases']) == 3
+    assert len(report['results']) == 6
     assert report['response_model_variance_included'] is False
-    assert len((tmp_path / 'constraints.csv').read_text().splitlines()) == 97
+    assert len((tmp_path / 'constraints.csv').read_text().splitlines()) == 49
     assert {p.name for p in tmp_path.iterdir()} == {'constraints.csv', 'report.json', 'results.npz'}
     stored, records = read_results(tmp_path, ('observations', 'background', 'cases'))
     assert stored['results'] == json.loads(json.dumps(report['results']))
     assert set(records['cases']) == set(report['results'])
-    assert records['background']['2d'] == dict(sigma_radians=.03)
+    assert records['background']['1d'] == dict(sigma_radians=.02)
     case = records['cases']['observed-cor-1d']
     np.testing.assert_array_equal(case['couplings'], [.01, 1.])
     assert case['log_likelihood'].shape == (8, 2) and case['log10_c95'].shape == (8,)
     assert records['observations']['1d']['selection'] == {'synthetic': True}
     assert records['observations']['1d']['evpa_samples_radians'].shape == (4, 4, 2)
-    for i in range(0, 12, 2):
+    for i in range(0, 6, 2):
         dim, mode, obs, options = calls[i]
         zero_dim, zero_mode, zero_data, zero_options = calls[i + 1]
         assert (dim, mode) == (zero_dim, zero_mode)
@@ -293,7 +291,7 @@ def test_save_all_six_cases_and_zero_data_control(tmp_path, monkeypatch):
         assert options is zero_options
         np.testing.assert_array_equal(zero_data.pair_differences, np.zeros((2, 2)))
         assert np.any(np.array(obs.pair_differences) != 0)
-        assert options.grmhd_sigma_degrees == np.rad2deg(.02 if dim == '1d' else .03)
+        assert options.grmhd_sigma_degrees == np.rad2deg(.02)
     assert 'ga_max_rad' in report['results']['observed-cor_fixed_background-1d']
     assert 'b_alpha' in report['results']['observed-cor_fixed_background-1d']
 
@@ -329,8 +327,7 @@ def test_save_results_runs_legacy_and_mode9_h3_together(tmp_path, monkeypatch):
         '2d': (alphas, amp2, ph2, None),
     }
     prepared = {
-        '1d': (np.array([4, 14]), data, np.array([[1., 2.], [3., 4.]]), {'synthetic': True}),
-        '2d': (np.array([4, 14]), data, np.array([[1., 2.], [3., 4.]]), {'synthetic': True}),
+        '1d': (np.array([4, 14]), data, np.array([[4.], [14.]]), {'synthetic': True}),
         'mode9_h3': (sel_m9, draws_m9, fid_m9, coords_m9, {'synthetic_modal': True}),
     }
     monkeypatch.setattr(
@@ -345,7 +342,7 @@ def test_save_results_runs_legacy_and_mode9_h3_together(tmp_path, monkeypatch):
         driver, 'selected_background',
         lambda dim, selected, config, source: (0.02, dict(sigma_radians=0.02)),
     )
-    sigmas = {dim: dict(stokes=str(bg_path), cadence_hours=8.0) for dim in ('1d', '2d', 'mode9_h3')}
+    sigmas = {dim: dict(stokes=str(bg_path), cadence_hours=8.0) for dim in ('1d', 'mode9_h3')}
     report = driver.save_results(tmp_path, products, prepared, config, sigmas, {'resultant_min': 0.7})
     assert 'slepian_h3' in report['supported_cases']
     assert 'beam_h3' in report['supported_cases']

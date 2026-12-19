@@ -57,7 +57,7 @@ SCHEMA = {
     "analysis": {"rotation_degrees", "aperture", "features", "cloud", "background", "inference", "modal"},
     "analysis.aperture": {"window_degrees", "radial_max_fraction"},
     "analysis.features": {"intensity_fraction", "polarization_fraction",
-                          "min_radius_rg", "pixel_stride", "sector_spacing_degrees",
+                          "min_radius_rg", "sector_spacing_degrees",
                           "sector_offset_degrees", "resultant_min"},
     "analysis.cloud": {"coefficient", "pivot_alpha", "exponent"},
     "analysis.background": {"lag_frames"},
@@ -326,7 +326,6 @@ def _validate_analysis(config):
     for key in ("intensity_fraction", "polarization_fraction"):
         _number(features[key], f"analysis.features.{key}", low=0, high=1, open_high=True)
     _number(features["min_radius_rg"], "analysis.features.min_radius_rg", low=0)
-    _integer(features["pixel_stride"], "analysis.features.pixel_stride")
     spacing = _integer(features["sector_spacing_degrees"], "analysis.features.sector_spacing_degrees",
                        high=360)
     _integer(features["sector_offset_degrees"], "analysis.features.sector_offset_degrees",
