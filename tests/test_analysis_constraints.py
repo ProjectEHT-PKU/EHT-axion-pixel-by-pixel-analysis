@@ -353,8 +353,8 @@ def test_save_results_runs_legacy_and_mode9_h3_together(tmp_path, monkeypatch):
         assert f'observed-{track}' in report['results']
         assert f'zero-data-{track}' in report['results']
     stored, records = read_results(tmp_path, ('observations', 'background', 'cases'))
-    assert records['observations']['slepian_h3']['dimension'] == 33
-    assert records['observations']['beam_h3']['dimension'] == 33
+    assert records['observations']['slepian_h3']['dimension'] == 27
+    assert records['observations']['beam_h3']['dimension'] == 27
     assert records['observations']['mode9_h3']['dimension'] == 27
     assert records['observations']['slepian_h3']['shannon_number'] > 0
     assert records['background']['slepian_h3']['bg_eigenvalue_min'] > 0

@@ -164,9 +164,9 @@ analysis:  # combines both inputs: from simulated images and EHT ensembles to li
     pair_separation_hours: 120.0
   modal:                         # dense calibration-free H3 tracks on all valid ring pixels
     basis: slepian_cal_free      # primary basis: 2D Landau-Pollak-Slepian bandlimited zero-mean basis
-    mode_count: 11               # truncation rank r in the EHT physical transition band (N_S = 8.45)
+    mode_count: 9                # truncation rank r = ceil(N_S^(0)) = 9 (zero-mean Shannon number 8.45)
     u_max_glambda: 8.3           # 2017 EHT maximum Earth baseline (Glambda) for 2D Slepian concentration
     background_model: matern52   # 4-parameter stationary isotropic Matern-5/2 coordinate-distance kernel
-    temporal_scheme: h3          # all 3 adjacent differences: Apr 6-5, Apr 10-6, Apr 11-10 (33 dims)
+    temporal_scheme: h3          # all 3 adjacent differences: Apr 6-5, Apr 10-6, Apr 11-10 (27 dims)
     epoch_hours: [0.0, 24.0, 120.0, 144.0]    # 4 observing epoch midpoints (hours from day 95)
     background_offsets_frames: [0, 3, 15, 18] # raw GRMHD frame offsets matching 1d / 4d / 1d cadence

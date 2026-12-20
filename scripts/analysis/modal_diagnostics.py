@@ -149,7 +149,9 @@ def _compute_141_mixture_slepian_h3(
 
     log_l_stack = np.asarray(log_l_per_snap, dtype=float)
     log_l_mix = logsumexp(log_l_stack, axis=0) - np.log(valid_snaps)
-    c95_mix = float(posterior_upper_limit(c_grid, log_l_mix, credibility=m_opts.credibility, prior=m_opts.prior))
+    c95_mix = float(
+        posterior_upper_limit(c_grid, log_l_mix, credibility=m_opts.credibility, prior=m_opts.prior)
+    )
     return {
         "alpha": float(alpha_target),
         "valid_snapshots": int(valid_snaps),
@@ -204,15 +206,25 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
         )
         return res, obs, bg_cov, bg_rec
 
-    # 1. Primary Slepian r=11 + spectrum stats
-    sl11 = modal.slepian_basis_with_spectrum(east, north, mode_count=11, pixel_size_uas=dx, u_max_glambda=umax)
-    B11 = sl11["basis"]
-    ev = np.sort(np.asarray(sl11["eigenvalues"], dtype=float))[::-1]
+    # 1. Primary Slepian r = mode_count (from config) + spectrum stats & beam subspace overlap
+    r_main = int(modal_cfg["mode_count"])
+    dim_main = 3 * r_main
+    sl_main = modal.slepian_basis_with_spectrum(
+        east, north, mode_count=r_main, pixel_size_uas=dx, u_max_glambda=umax
+    )
+    bm_main = modal.beam_basis_with_spectrum(
+        east, north, mode_count=r_main, beam_fwhm_uas=float(cfg["shared"]["image"]["blur_fwhm_uas"])
+    )
+    B_main = sl_main["basis"]
+    sv_overlap = np.linalg.svd(B_main.T @ bm_main["basis"], compute_uv=False)
+    subspace_overlap = float(np.mean(sv_overlap ** 2))
+    min_principal_cos = float(np.min(sv_overlap))
+    ev = np.sort(np.asarray(sl_main["eigenvalues"], dtype=float))[::-1]
     ns0 = float(np.sum(ev))
-    top11_frac = float(np.sum(ev[:11]) / ns0)
+    top_r_frac = float(np.sum(ev[:r_main]) / ns0)
     first_below_001 = int(np.flatnonzero(ev < 0.01)[0] + 1)
-    res11, obs11, bg_cov11, bg_rec11 = eval_cfg(B11, H3)
-    c11 = np.asarray(res11["c95"], dtype=float)
+    res_main, obs_main, bg_cov_main, bg_rec_main = eval_cfg(B_main, H3)
+    c_main = np.asarray(res_main["c95"], dtype=float)
 
     # 2. 518-pixel H3 branch-cut distances
     d_h3_pix = np.stack([
@@ -224,8 +236,10 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
         np.var(circular_difference(ret_samples[d], ret_fid[d][None, :]), axis=0, ddof=0)
         for d in range(4)
     ], axis=0)
-    obs_std = np.sqrt(np.stack([day_var[0] + day_var[1], day_var[1] + day_var[2], day_var[2] + day_var[3]], axis=0))
-    bg_sig_rad = np.asarray(bg_rec11["block_sigma_radians"], dtype=float)[:, None]
+    obs_std = np.sqrt(
+        np.stack([day_var[0] + day_var[1], day_var[1] + day_var[2], day_var[2] + day_var[3]], axis=0)
+    )
+    bg_sig_rad = np.asarray(bg_rec_main["block_sigma_radians"], dtype=float)[:, None]
     tot_std = np.sqrt(obs_std ** 2 + bg_sig_rad ** 2)
     dist_cut = 0.5 * np.pi - np.abs(d_h3_pix)
     branch_518 = {
@@ -255,17 +269,19 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
         "max_deg": float(np.max(amp30_deg)),
     }
 
-    # 4. r=9 and r=13 stability
+    # 4. Truncation stability across r = 7, 11, 13 relative to primary r_main
     trunc_stability = {}
-    for r in (9, 13):
-        slr = modal.slepian_basis_with_spectrum(east, north, mode_count=r, pixel_size_uas=dx, u_max_glambda=umax)
+    for r in (7, 11, 13):
+        slr = modal.slepian_basis_with_spectrum(
+            east, north, mode_count=r, pixel_size_uas=dx, u_max_glambda=umax
+        )
         rr, orr, _, _ = eval_cfg(slr["basis"], H3)
         cr = np.asarray(rr["c95"], dtype=float)
-        pct = (cr - c11) / c11 * 100.0
+        pct = (cr - c_main) / c_main * 100.0
         trunc_stability[f"r={r}"] = {
             "chi2_dof": float(rr["null_chi2"] / orr["dimension"]),
             "c95": [float(x) for x in cr],
-            "pct_vs_r11": {f"{float(a):.2f}": round(float(p), 2) for a, p in zip(alpha, pct)},
+            "pct_vs_primary": {f"{float(a):.2f}": round(float(p), 2) for a, p in zip(alpha, pct)},
         }
 
     # 5. Matern-3/2 & Gaussian spatial kernels
@@ -276,15 +292,15 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
     for ktype in ("matern32", "gaussian"):
         k24 = _fit_alt_spatial_kernel(c_emp24, dist, ktype)
         k96 = _fit_alt_spatial_kernel(c_emp96, dist, ktype)
-        cbg_k = np.zeros((33, 33))
-        cbg_k[0:11, 0:11] = B11.T @ k24["kernel"] @ B11
-        cbg_k[11:22, 11:22] = B11.T @ k96["kernel"] @ B11
-        cbg_k[22:33, 22:33] = B11.T @ k24["kernel"] @ B11
-        rk, _, _, _ = eval_cfg(B11, H3, bg_cov_override=cbg_k)
+        cbg_k = np.zeros((dim_main, dim_main))
+        cbg_k[0:r_main, 0:r_main] = B_main.T @ k24["kernel"] @ B_main
+        cbg_k[r_main:2 * r_main, r_main:2 * r_main] = B_main.T @ k96["kernel"] @ B_main
+        cbg_k[2 * r_main:3 * r_main, 2 * r_main:3 * r_main] = B_main.T @ k24["kernel"] @ B_main
+        rk, _, _, _ = eval_cfg(B_main, H3, bg_cov_override=cbg_k)
         ck = np.asarray(rk["c95"], dtype=float)
-        pct = (ck - c11) / c11 * 100.0
+        pct = (ck - c_main) / c_main * 100.0
         kernel_checks[ktype] = {
-            "chi2_dof": float(rk["null_chi2"] / 33.0),
+            "chi2_dof": float(rk["null_chi2"] / float(dim_main)),
             "max_abs_pct_vs_matern52": float(np.max(np.abs(pct))),
             "pct_vs_matern52": {f"{float(a):.2f}": round(float(p), 2) for a, p in zip(alpha, pct)},
             "sigma_24h_deg": k24["sigma_degrees"],
@@ -293,44 +309,55 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
             "ell_96h_uas": k96["ell_uas"],
         }
 
-    # 6. Cross-block empirical GRMHD correlations & stationary temporal-lag covariance (shared spatial ell -> SPD)
+    # 6. Cross-block empirical GRMHD correlations & stationary temporal-lag covariance (shared ell -> SPD)
     n_win = bg_evpa.shape[0] - 18
-    w0 = circular_difference(bg_evpa[3:3 + n_win], bg_evpa[0:n_win]) @ B11
-    w1 = circular_difference(bg_evpa[15:15 + n_win], bg_evpa[3:3 + n_win]) @ B11
-    w2 = circular_difference(bg_evpa[18:18 + n_win], bg_evpa[15:15 + n_win]) @ B11
-    c01 = [float(np.corrcoef(w0[:, k], w1[:, k])[0, 1]) for k in range(11)]
-    c12 = [float(np.corrcoef(w1[:, k], w2[:, k])[0, 1]) for k in range(11)]
-    c02 = [float(np.corrcoef(w0[:, k], w2[:, k])[0, 1]) for k in range(11)]
+    w0 = circular_difference(bg_evpa[3:3 + n_win], bg_evpa[0:n_win]) @ B_main
+    w1 = circular_difference(bg_evpa[15:15 + n_win], bg_evpa[3:3 + n_win]) @ B_main
+    w2 = circular_difference(bg_evpa[18:18 + n_win], bg_evpa[15:15 + n_win]) @ B_main
+    c01 = [float(np.corrcoef(w0[:, k], w1[:, k])[0, 1]) for k in range(r_main)]
+    c12 = [float(np.corrcoef(w1[:, k], w2[:, k])[0, 1]) for k in range(r_main)]
+    c02 = [float(np.corrcoef(w0[:, k], w2[:, k])[0, 1]) for k in range(r_main)]
 
     # Separable stationary spatio-temporal covariance: shared spatial Matérn-5/2 correlation R(ell_avg)
     # times empirical stationary temporal variogram gamma(L) = mean_i Var(X_{t+L,i} - X_{t,i})
-    ell_shared = 0.5 * (float(bg_rec11["block_ell_uas"][0]) + float(bg_rec11["block_ell_uas"][1]))
+    ell_shared = 0.5 * (float(bg_rec_main["block_ell_uas"][0]) + float(bg_rec_main["block_ell_uas"][1]))
     R_space = modal.matern52_kernel(east, north, sigma_radians=1.0, ell_uas=ell_shared)
-    R_modal = B11.T @ R_space @ B11
+    R_modal = B_main.T @ R_space @ B_main
     # Fit scalar variance s2(L) against C_emp(L) with shared R_space
     v_scale = {}
     for L in (3, 12, 15, 18):
         cL = np.cov(circular_difference(bg_evpa[L:], bg_evpa[:-L]), rowvar=False, ddof=0)
         v_scale[L] = float(np.sum(R_space * cL) / np.sum(R_space * R_space))
     # Build 3x3 temporal contrast covariance matrix T_cov from stationary variogram v_scale
+    c01_t = 0.5 * (v_scale[15] - v_scale[12] - v_scale[3])
+    c02_t = 0.5 * (v_scale[12] + v_scale[18] - 2.0 * v_scale[15])
+    c12_t = 0.5 * (v_scale[15] - v_scale[3] - v_scale[12])
     t_cov = np.array([
-        [v_scale[3], 0.5 * (v_scale[15] - v_scale[12] - v_scale[3]), 0.5 * (v_scale[12] + v_scale[18] - 2.0 * v_scale[15])],
-        [0.5 * (v_scale[15] - v_scale[12] - v_scale[3]), v_scale[12], 0.5 * (v_scale[15] - v_scale[3] - v_scale[12])],
-        [0.5 * (v_scale[12] + v_scale[18] - 2.0 * v_scale[15]), 0.5 * (v_scale[15] - v_scale[3] - v_scale[12]), v_scale[3]],
+        [v_scale[3], c01_t, c02_t],
+        [c01_t, v_scale[12], c12_t],
+        [c02_t, c12_t, v_scale[3]],
     ], dtype=float)
     t_eigs = np.linalg.eigvalsh(t_cov)
     cbg_st = np.kron(t_cov, R_modal)
-    r_st, _, _, _ = eval_cfg(B11, H3, bg_cov_override=cbg_st)
+    r_st, _, _, _ = eval_cfg(B_main, H3, bg_cov_override=cbg_st)
     c_st = np.asarray(r_st["c95"], dtype=float)
-    pct_st = (c_st - c11) / c11 * 100.0
+    pct_st = (c_st - c_main) / c_main * 100.0
     cross_block = {
         "n_windows": int(n_win),
-        "empirical_mode_mean_corr": {"b0_b1": round(float(np.mean(c01)), 3), "b1_b2": round(float(np.mean(c12)), 3), "b0_b2": round(float(np.mean(c02)), 3)},
-        "empirical_mode_median_corr": {"b0_b1": round(float(np.median(c01)), 3), "b1_b2": round(float(np.median(c12)), 3), "b0_b2": round(float(np.median(c02)), 3)},
+        "empirical_mode_mean_corr": {
+            "b0_b1": round(float(np.mean(c01)), 3),
+            "b1_b2": round(float(np.mean(c12)), 3),
+            "b0_b2": round(float(np.mean(c02)), 3),
+        },
+        "empirical_mode_median_corr": {
+            "b0_b1": round(float(np.median(c01)), 3),
+            "b1_b2": round(float(np.median(c12)), 3),
+            "b0_b2": round(float(np.median(c02)), 3),
+        },
         "stationary_separable_model": {
             "shared_ell_uas": round(ell_shared, 3),
             "temporal_cov_min_eig": float(t_eigs.min()),
-            "chi2_dof": float(r_st["null_chi2"] / 33.0),
+            "chi2_dof": float(r_st["null_chi2"] / float(dim_main)),
             "pct_vs_block_diag": {f"{float(a):.2f}": round(float(p), 2) for a, p in zip(alpha, pct_st)},
             "min_pct": round(float(np.min(pct_st)), 2),
             "max_pct": round(float(np.max(pct_st)), 2),
@@ -339,36 +366,38 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
 
     # 7. Exact 4-step decomposition at alpha=0.30 from 24 azimuthal sectors (cor+bg) -> Slepian H3
     u_const = np.full((len(ret_idx), 1), 1.0 / np.sqrt(len(ret_idx)))
-    B12 = np.hstack([u_const, B11])
+    B_plus = np.hstack([u_const, B_main])
     bg_diff_lag3 = circular_difference(bg_evpa[3:], bg_evpa[:-3])
     sig_dense_scalar_rad = float(np.std(bg_diff_lag3 - np.mean(bg_diff_lag3), ddof=0))
-    r_d1, _, _, _ = eval_cfg(B12, H2, bg_cov_override=(sig_dense_scalar_rad ** 2) * np.eye(24))
-    r_d2, _, _, _ = eval_cfg(B12, H2)
-    r_d3, _, _, _ = eval_cfg(B11, H2)
-    r_d1_zeromean, _, _, _ = eval_cfg(B11, H2, bg_cov_override=(sig_dense_scalar_rad ** 2) * np.eye(22))
+    bg_scalar_plus = (sig_dense_scalar_rad ** 2) * np.eye(2 * (r_main + 1))
+    bg_scalar_zm = (sig_dense_scalar_rad ** 2) * np.eye(2 * r_main)
+    r_d1, _, _, _ = eval_cfg(B_plus, H2, bg_cov_override=bg_scalar_plus)
+    r_d2, _, _, _ = eval_cfg(B_plus, H2)
+    r_d3, _, _, _ = eval_cfg(B_main, H2)
+    r_d1_zeromean, _, _, _ = eval_cfg(B_main, H2, bg_cov_override=bg_scalar_zm)
     decomp_30 = {
         "alpha": 0.30,
         "legacy_24sec_H2_0mode_scalar": float(rep["results"]["observed-cor_fixed_background-1d"]["c95"][a30]),
         "dense_518pix_scalar_bg_sigma_deg": round(float(np.degrees(sig_dense_scalar_rad)), 2),
-        "dense_518pix_Slepian12_0mode_H2_scalar": float(r_d1["c95"][a30]),
-        "dense_518pix_Slepian12_0mode_H2_matern52": float(r_d2["c95"][a30]),
-        "dense_518pix_Slepian11_zeromean_H2_matern52": float(r_d3["c95"][a30]),
-        "dense_518pix_Slepian11_zeromean_H3_matern52_primary": float(c11[a30]),
-        "reverse_order_dense_518pix_Slepian11_zeromean_H2_scalar": float(r_d1_zeromean["c95"][a30]),
+        "dense_518pix_Slepian_0mode_H2_scalar": float(r_d1["c95"][a30]),
+        "dense_518pix_Slepian_0mode_H2_matern52": float(r_d2["c95"][a30]),
+        "dense_518pix_Slepian_zeromean_H2_matern52": float(r_d3["c95"][a30]),
+        "dense_518pix_Slepian_zeromean_H3_matern52_primary": float(c_main[a30]),
+        "reverse_order_dense_518pix_Slepian_zeromean_H2_scalar": float(r_d1_zeromean["c95"][a30]),
     }
 
     # 8. Evolving mixture ESS & disjoint half-series time-stability on primary Slepian H3
     mid = len(next(iter(snap_resp.values()))[0]) // 2
     snap_h1 = {a: (t[:mid], am[:mid], ph[:mid]) for a, (t, am, ph) in snap_resp.items()}
     snap_h2 = {a: (t[mid:], am[mid:], ph[mid:]) for a, (t, am, ph) in snap_resp.items()}
-    res_h1, _, _, _ = eval_cfg(B11, H3, bg_cov_override=bg_cov11, snap_override=snap_h1)
-    res_h2, _, _, _ = eval_cfg(B11, H3, bg_cov_override=bg_cov11, snap_override=snap_h2)
-    ess_arr = np.asarray(res11["ess_at_c95"], dtype=float)
+    res_h1, _, _, _ = eval_cfg(B_main, H3, bg_cov_override=bg_cov_main, snap_override=snap_h1)
+    res_h2, _, _, _ = eval_cfg(B_main, H3, bg_cov_override=bg_cov_main, snap_override=snap_h2)
+    ess_arr = np.asarray(res_main["ess_at_c95"], dtype=float)
     c_h1 = np.asarray(res_h1["c95"], dtype=float)
     c_h2 = np.asarray(res_h2["c95"], dtype=float)
     low_mask = alpha <= 0.35 + 1e-9
     evolving_diag = {
-        "windows_full": int(res11["state_count"]),
+        "windows_full": int(res_main["state_count"]),
         "windows_half1": int(res_h1["state_count"]),
         "windows_half2": int(res_h2["state_count"]),
         "ess_at_c95_by_alpha": {f"{float(a):.2f}": round(float(e), 2) for a, e in zip(alpha, ess_arr)},
@@ -380,11 +409,11 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
         "half2_c95_by_alpha": {f"{float(a):.2f}": round(float(v), 4) for a, v in zip(alpha, c_h2)},
         "half1_pct_vs_full": {
             f"{float(a):.2f}": round(float((v - c0) / c0 * 100.0), 2)
-            for a, v, c0 in zip(alpha, c_h1, c11)
+            for a, v, c0 in zip(alpha, c_h1, c_main)
         },
         "half2_pct_vs_full": {
             f"{float(a):.2f}": round(float((v - c0) / c0 * 100.0), 2)
-            for a, v, c0 in zip(alpha, c_h2, c11)
+            for a, v, c0 in zip(alpha, c_h2, c_main)
         },
     }
 
@@ -401,7 +430,9 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
         "delta_chi2_max": round(float(np.max(dchi2_arr)), 3),
         "zero_data_c95_by_alpha": {f"{float(a):.2f}": round(float(z), 4) for a, z in zip(alpha, c_zero_rep)},
         "zero_data_c95_alpha30": round(float(c_zero_rep[a30]), 4),
-        "obs_over_zero_ratio_by_alpha": {f"{float(a):.2f}": round(float(r), 3) for a, r in zip(alpha, obs_zero_ratios)},
+        "obs_over_zero_ratio_by_alpha": {
+            f"{float(a):.2f}": round(float(r), 3) for a, r in zip(alpha, obs_zero_ratios)
+        },
         "obs_over_zero_min": round(float(np.min(obs_zero_ratios)), 3),
         "obs_over_zero_max": round(float(np.max(obs_zero_ratios)), 3),
         "beam_abs_pct_diff_min": round(float(np.min(beam_abs_pct)), 3),
@@ -410,13 +441,16 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
 
     out = {
         "slepian_spectrum": {
-            "shannon_full": float(sl11["shannon_number"]),
+            "mode_count": r_main,
+            "shannon_full": float(sl_main["shannon_number"]),
             "shannon_zero_mean": ns0,
-            "top11_trace_fraction": round(top11_frac, 4),
-            "lambda_11": round(float(ev[10]), 6),
+            "top_r_trace_fraction": round(top_r_frac, 4),
+            "lambda_r": round(float(ev[r_main - 1]), 6),
             "lambda_25": round(float(ev[24]), 6),
             "lambda_26": round(float(ev[25]), 6),
             "first_k_below_001": first_below_001,
+            "beam_subspace_overlap": round(subspace_overlap, 4),
+            "beam_min_principal_cos": round(min_principal_cos, 4),
         },
         "branch_cut_518pix_h3": branch_518,
         "template_518pix_alpha30": template_518_alpha30,
@@ -443,9 +477,12 @@ def format_tex_macros(d: dict) -> str:
     dc = d["decomposition_alpha30"]
     evd = d["evolving_mixture_diagnostics"]
     sm = d["slepian_h3_summary"]
-    z_factor = dc["dense_518pix_Slepian11_zeromean_H2_matern52"] / dc["dense_518pix_Slepian12_0mode_H2_matern52"]
+    z_factor = dc["dense_518pix_Slepian_zeromean_H2_matern52"] / dc["dense_518pix_Slepian_0mode_H2_matern52"]
     macros = [
-        ("DiagSlepianTopElevenTracePct", f"{round(sp['top11_trace_fraction'] * 100)}"),
+        ("DiagSlepianTopTracePct", f"{round(sp['top_r_trace_fraction'] * 100)}"),
+        ("DiagSlepianLambdaMain", f"{sp['lambda_r']:.2f}"),
+        ("DiagBeamOverlapPct", f"{sp['beam_subspace_overlap'] * 100:.1f}"),
+        ("DiagBeamMinPrincipalCos", f"{sp['beam_min_principal_cos']:.3f}"),
         ("DiagSlepianFirstBelowZeroOne", f"{sp['first_k_below_001']}"),
         ("DiagSlepianLambdaTwentyFive", f"{sp['lambda_25']:.4f}"),
         ("DiagSlepianLambdaTwentySix", f"{sp['lambda_26']:.4f}"),
@@ -472,11 +509,14 @@ def format_tex_macros(d: dict) -> str:
         ("DiagEvolvingAlphaFortyFourEss", f"{evd['ess_alpha44']}"),
         ("DiagEvolvingAlphaFortyFourHalfOne", f"{evd['half1_c95_by_alpha']['0.44']:.3f}"),
         ("DiagEvolvingAlphaFortyFourHalfTwo", f"{evd['half2_c95_by_alpha']['0.44']:.3f}"),
-        ("DiagDecompDenseScalar", f"{dc['dense_518pix_Slepian12_0mode_H2_scalar']:.3f}"),
-        ("DiagDecompDenseMatern", f"{dc['dense_518pix_Slepian12_0mode_H2_matern52']:.3f}"),
-        ("DiagDecompZeroMeanMatern", f"{dc['dense_518pix_Slepian11_zeromean_H2_matern52']:.2f}"),
+        ("DiagDecompDenseScalar", f"{dc['dense_518pix_Slepian_0mode_H2_scalar']:.3f}"),
+        ("DiagDecompDenseMatern", f"{dc['dense_518pix_Slepian_0mode_H2_matern52']:.3f}"),
+        ("DiagDecompZeroMeanMatern", f"{dc['dense_518pix_Slepian_zeromean_H2_matern52']:.2f}"),
         ("DiagDecompZeroMeanFactor", f"{z_factor:.1f}"),
-        ("DiagDecompReverseZeroMeanScalar", f"{dc['reverse_order_dense_518pix_Slepian11_zeromean_H2_scalar']:.2f}"),
+        (
+            "DiagDecompReverseZeroMeanScalar",
+            f"{dc['reverse_order_dense_518pix_Slepian_zeromean_H2_scalar']:.2f}",
+        ),
         ("DiagSlepianDeltaChiSqMax", f"{np.ceil(sm['delta_chi2_max'] * 10.0) / 10.0:.1f}"),
         ("DiagSlepianZeroAlphaThirty", f"{sm['zero_data_c95_alpha30']:.2f}"),
         ("DiagSlepianObsZeroRatioMin", f"{sm['obs_over_zero_min']:.1f}"),
@@ -487,8 +527,8 @@ def format_tex_macros(d: dict) -> str:
         ("DiagKernelMaternThreeTwoChiSqDof", f"{sk['matern32']['chi2_dof']:.3f}"),
         ("DiagKernelGaussianMaxPct", f"{sk['gaussian']['max_abs_pct_vs_matern52']:.2f}"),
         ("DiagKernelGaussianChiSqDof", f"{sk['gaussian']['chi2_dof']:.3f}"),
-        ("DiagTruncRNineAlphaFortyPct", f"+{round(ts['r=9']['pct_vs_r11']['0.40'])}"),
-        ("DiagTruncRNineAlphaFortyFourPct", f"+{round(ts['r=9']['pct_vs_r11']['0.44'])}"),
+        ("DiagTruncRSevenChiSqDof", f"{ts['r=7']['chi2_dof']:.2f}"),
+        ("DiagTruncRElevenChiSqDof", f"{ts['r=11']['chi2_dof']:.2f}"),
         ("DiagTruncRThirteenChiSqDof", f"{ts['r=13']['chi2_dof']:.2f}"),
     ]
     lines = ["% Auto-generated by scripts/analysis/modal_diagnostics.py from modal_diagnostics.json"]
@@ -500,7 +540,9 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config", type=Path, default=DEFAULT_PATH)
     p.add_argument("--output", type=Path, required=True)
-    p.add_argument("--tex-output", type=Path, default=None, help="Optional path to write LaTeX diagnostic macros.")
+    p.add_argument(
+        "--tex-output", type=Path, default=None, help="Optional path to write LaTeX diagnostic macros."
+    )
     add_data_root_option(p)
     args = p.parse_args(argv)
     fill_defaults(p, args, {})
