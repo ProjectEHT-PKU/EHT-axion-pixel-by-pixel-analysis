@@ -39,6 +39,8 @@ from ..physics import omega
 from .likelihood import LimitOptions
 from .model import cloud_amplitude_scaling, interpolate_fit_parameters
 from .posterior import model_independent_coupling_limit, posterior_upper_limit
+from .response_mixture import build_modal_complex_templates, evaluate_response_mixture
+from .response_sampling import response_days, valid_window_starts
 
 _UAS_TO_RAD = float(np.deg2rad(1.0 / (3600.0 * 1e6)))
 _FWHM_TO_SIGMA = float(1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0))))
@@ -725,6 +727,104 @@ def evaluate_modal_constraints(
         "null_pvalue": float(null_pvalue),
         "credibility": float(options.credibility),
         "prior": str(options.prior),
+        "lagrangian_convention": "L = -1/2 g_{a gamma gamma} a F F_tilde (g*a_max = b*c/(2*pi) rad)",
+        "c95": c95_arr,
+        "log10_c95": np.log10(c95_arr),
+        "ga_max_rad": np.asarray(ga_max_list, dtype=float),
+        "b_alpha": np.asarray(b_list, dtype=float),
+        "delta_chi2_max": np.asarray(dchi2_list, dtype=float),
+    }
+
+
+def evaluate_evolving_modal_constraints(
+    data_vector: NDArray[np.floating],
+    obs_covariance: NDArray[np.floating],
+    bg_covariance: NDArray[np.floating],
+    snapshot_responses: Mapping[
+        float, tuple[NDArray[np.floating], NDArray[np.floating], NDArray[np.floating]]
+    ],
+    basis: NDArray[np.floating],
+    contrast: NDArray[np.floating],
+    alphas,
+    *,
+    options: LimitOptions,
+    modal_config: Mapping,
+) -> dict:
+    """Evaluate evolving GRMHD response-mixture H3 Bayesian upper limits on c and g_{a gamma gamma}*a_max."""
+    alpha_grid = np.asarray(alphas, dtype=float)
+    d = np.asarray(data_vector, dtype=float)
+    basis_arr = np.asarray(basis, dtype=float)
+    contrast_arr = np.asarray(contrast, dtype=float)
+    size = d.size
+    _validate_spd(obs_covariance, "obs_covariance", size)
+    _validate_spd(bg_covariance, "bg_covariance", size)
+    c_tot = np.asarray(obs_covariance, dtype=float) + np.asarray(bg_covariance, dtype=float)
+    cf_tot = _validate_spd(c_tot, "total modal covariance", size)
+    c0_tot = float(d @ cho_solve(cf_tot, d, check_finite=False))
+    null_chi2_dof = c0_tot / size
+    null_pvalue = float(chi2.sf(c0_tot, df=size))
+
+    c_grid = np.geomspace(options.coupling_min, options.coupling_max, options.coupling_points)
+    phase_count = int(options.phase_count)
+    epoch_hours = np.asarray(modal_config["epoch_hours"], dtype=float)
+    exposure_hours = float(options.exposure_hours)
+
+    c95_list, ga_max_list, b_list, dchi2_list = [], [], [], []
+    ess_list, ess_frac_list, n_states_list = [], [], []
+    log_likes = np.empty((len(alpha_grid), len(c_grid)), dtype=float)
+
+    for idx, alpha in enumerate(alpha_grid):
+        alpha_f = float(alpha)
+        times_hr, amps_sel, phis_sel = snapshot_responses[alpha_f]
+        b_alpha = float(cloud_amplitude_scaling(
+            alpha_f,
+            coefficient=options.cloud_coefficient,
+            pivot_alpha=options.cloud_pivot_alpha,
+            exponent=options.cloud_exponent,
+        ))
+        pref = b_alpha / float(options.reference_norm)
+        w_rad_per_hr = float(omega(alpha_f, options.n_principal)) * float(options.time_conversion)
+        z_pix = pref * np.asarray(amps_sel, dtype=float) * np.exp(1j * np.asarray(phis_sel, dtype=float))
+        z_modal = z_pix @ basis_arr
+        starts = valid_window_starts(times_hr, epoch_hours, exposure_hours)
+        _, evolving_daily = response_days(
+            times_hr, z_modal, starts, epoch_hours, w_rad_per_hr, exposure_hours
+        )
+        t_evolving = build_modal_complex_templates(evolving_daily, contrast_arr)
+        mix = evaluate_response_mixture(
+            d, c_tot, t_evolving, c_grid,
+            phase_count=phase_count, credibility=options.credibility, prior=options.prior,
+        )
+        ll = mix["log_likelihood"]
+        log_likes[idx] = ll
+        c95 = float(mix["c95"])
+        ga_max = model_independent_coupling_limit(c95, b_alpha)["ga_max_rad"]
+        dchi2_max = float(max(0.0, 2.0 * (float(np.max(ll)) - (-0.5 * c0_tot))))
+
+        c95_list.append(c95)
+        ga_max_list.append(ga_max)
+        b_list.append(b_alpha)
+        dchi2_list.append(dchi2_max)
+        ess_list.append(float(mix["ess_at_c95"]))
+        ess_frac_list.append(float(mix["ess_fraction_at_c95"]))
+        n_states_list.append(int(mix["state_count"]))
+
+    c95_arr = np.asarray(c95_list, dtype=float)
+    return {
+        "alphas": alpha_grid.copy(),
+        "couplings": c_grid,
+        "log_likelihood": log_likes,
+        "data_nonzero_truth": bool(np.any(d != 0.0)),
+        "dimension": int(size),
+        "null_chi2": float(c0_tot),
+        "null_chi2_dof": float(null_chi2_dof),
+        "null_pvalue": float(null_pvalue),
+        "credibility": float(options.credibility),
+        "prior": str(options.prior),
+        "template_model": "evolving_grmhd_mixture",
+        "state_count": int(n_states_list[0]),
+        "ess_at_c95": np.asarray(ess_list, dtype=float),
+        "ess_fraction_at_c95": np.asarray(ess_frac_list, dtype=float),
         "lagrangian_convention": "L = -1/2 g_{a gamma gamma} a F F_tilde (g*a_max = b*c/(2*pi) rad)",
         "c95": c95_arr,
         "log10_c95": np.log10(c95_arr),

@@ -26,6 +26,7 @@ from eht_axion.analysis.modal import (
     beam_basis_with_spectrum,
     calibration_free_basis,
     diagonal_modal_background,
+    evaluate_evolving_modal_constraints,
     evaluate_modal_constraints,
     matern52_modal_background,
     project_modal_observations,
@@ -158,7 +159,41 @@ def selected_modal_background(
     return bg['covariance'], record
 
 
-def save_results(out, products, prepared, config, sigmas, identity):
+def _load_modal_snapshot_responses(expected_root, config, selected_indices):
+    """Load per-snapshot pixel responses (times_hr, amps, phis) for all alphas from RAPTOR cubes."""
+    from eht_axion.analysis.expected_signal import _operator, alpha_responses
+    from eht_axion.raptor.layout import image_cube
+
+    record = verify_stage(expected_root)
+    cubes = [Path(p) for p in record['inputs'] if Path(p).name == 'stokes.npy']
+    images_root = cubes[0].parents[2]
+    geometry = analysis_geometry(config)
+    preprocess, aperture = geometry['image_preprocess'], geometry['aperturefit']
+    operator = _operator(
+        preprocess['final_shape'], aperture['fov'], aperture['radial_max'],
+        aperture['window_degrees'], aperture['angular_bins'],
+    )
+    res_n = int(config['raptor']['response']['resolution'])
+    tg_hours = physical_scale(config).tg_hours
+    sel = np.asarray(selected_indices, dtype=int)
+    out = {}
+    for alpha in config['shared']['alphas']:
+        alpha_f = float(alpha)
+        cube_path = image_cube(images_root, alpha_f, res_n)
+        gen = json.loads((cube_path.parent / 'generated.json').read_text())
+        times_hr = np.asarray(gen['times_tg'], dtype=float) * tg_hours
+        cube = np.load(cube_path, mmap_mode='r', allow_pickle=False)
+        pix_resp, _ = alpha_responses(cube, preprocess, operator)
+        flat = pix_resp.reshape(len(pix_resp), -1, 3)[:, sel, :]
+        amps, phis = flat[:, :, 0], flat[:, :, 1]
+        if not (np.isfinite(amps).all() and np.isfinite(phis).all()):
+            raise ValueError(f'Nonfinite snapshot pixel responses at alpha={alpha_f:.2f}')
+        out[alpha_f] = (times_hr, amps, phis)
+    return out
+
+
+def save_results(out, products, prepared, config, sigmas, identity, *, expected_root=None,
+                 snapshot_responses=None):
     """Run legacy 1D sector cases plus dense calibration-free H3 tracks, each with zero-data controls."""
     results, table = {}, []
     sections = dict(observations={}, background={}, cases={})
@@ -226,12 +261,15 @@ def save_results(out, products, prepared, config, sigmas, identity):
         retained_samples = [np.asarray(v, dtype=float)[:, good] for v in dense_samples]
         retained_fid = np.asarray(dense_fid, dtype=float)[:, good]
         contrast = temporal_contrast_matrix(modal_cfg['temporal_scheme'])
-        pixel_size_uas = float(config['shared']['image']['fov_uas']) / float(config['shared']['image']['shape'])
+        img_cfg = config['shared']['image']
+        pixel_size_uas = float(img_cfg['fov_uas']) / float(img_cfg['shape'])
         blur_fwhm_uas = float(config['shared']['image']['blur_fwhm_uas'])
         u_max_glambda = float(modal_cfg['u_max_glambda'])
         bg_source = sigmas['mode9_h3']
         bg_evpa = _load_modal_background_evpa(retained_indices, config, bg_source)
         modal_options = options_from_config(config, 0.0)
+        if snapshot_responses is None and expected_root is not None:
+            snapshot_responses = _load_modal_snapshot_responses(expected_root, config, retained_indices)
 
         slepian_info = slepian_basis_with_spectrum(
             retained_coords[:, 0], retained_coords[:, 1],
@@ -296,11 +334,17 @@ def save_results(out, products, prepared, config, sigmas, identity):
                 ('observed', modal_obs['data_vector']),
                 ('zero-data', np.zeros_like(modal_obs['data_vector'])),
             ):
-                m_res = evaluate_modal_constraints(
-                    d_vec, modal_obs['obs_covariance'], bg_cov, amp, phase,
-                    retained_indices, basis, contrast, alpha,
-                    options=modal_options, modal_config=modal_cfg,
-                )
+                if snapshot_responses is not None:
+                    m_res = evaluate_evolving_modal_constraints(
+                        d_vec, modal_obs['obs_covariance'], bg_cov, snapshot_responses,
+                        basis, contrast, alpha, options=modal_options, modal_config=modal_cfg,
+                    )
+                else:
+                    m_res = evaluate_modal_constraints(
+                        d_vec, modal_obs['obs_covariance'], bg_cov, amp, phase,
+                        retained_indices, basis, contrast, alpha,
+                        options=modal_options, modal_config=modal_cfg,
+                    )
                 key = f'{label}-{track_name}'
                 sections['cases'][key] = m_res
                 c_arr = np.asarray(m_res['c95'], dtype=float)
@@ -564,12 +608,16 @@ def run(args):
                                'H3 contrast covariance + stationary Matern-5/2 GRMHD distance kernel '
                                'on slepian_h3/beam_h3 (and diagonal reference on mode9_h3)',
                     scope='Bayesian log-uniform credible constraints; 1D azimuthal sectors (H2) + dense '
-                          'calibration-free H3 tracks (primary slepian_h3, control beam_h3, ref mode9_h3)')
+                          'calibration-free H3 evolving-mixture tracks (primary slepian_h3, control beam_h3, '
+                          'ref mode9_h3)')
     inputs += source_inputs + background_inputs
     with stage_directory(args.output_root.resolve(), 'analysis:constraints',
                          identity, inputs) as out:
         if out is not None:
-            return save_results(out, products, prepared, config, sigmas, identity)
+            return save_results(
+                out, products, prepared, config, sigmas, identity,
+                expected_root=args.expected_signal.resolve(),
+            )
 
 
 def main(argv=None):

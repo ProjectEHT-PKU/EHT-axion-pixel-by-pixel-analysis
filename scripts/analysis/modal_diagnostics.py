@@ -40,6 +40,7 @@ from eht_axion.physics import omega
 from eht_axion.raptor.layout import image_cube
 from scripts.analysis.constraints import (
     _load_modal_background_evpa,
+    _load_modal_snapshot_responses,
     moments,
     options_from_config,
     prepare_constraint_inputs,
@@ -160,7 +161,6 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
     cfg = read_experiment(config_path)
     expected_dir = data_root / "analysis" / "expected-signal"
     ensemble_dir = data_root / "eht" / "ensemble"
-    images_dir = data_root / "raptor" / "images"
     constraints_dir = data_root / "analysis" / "constraints"
 
     products, _ = validate_expected_signal(expected_dir, cfg)
@@ -186,8 +186,9 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
     bg_source = sigmas["mode9_h3"]
     bg_evpa = _load_modal_background_evpa(ret_idx, cfg, bg_source)
     m_opts = options_from_config(cfg, 0.0)
+    snap_resp = _load_modal_snapshot_responses(expected_dir, cfg, ret_idx)
 
-    def eval_cfg(basis, contrast, bg_cov_override=None):
+    def eval_cfg(basis, contrast, bg_cov_override=None, snap_override=None):
         obs = modal.project_modal_observations(ret_samples, ret_fid, basis, contrast)
         if bg_cov_override is None:
             bg_cov, bg_rec = selected_modal_background(
@@ -196,9 +197,10 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
             )
         else:
             bg_cov, bg_rec = bg_cov_override, None
-        res = modal.evaluate_modal_constraints(
-            obs["data_vector"], obs["obs_covariance"], bg_cov, amp, phase,
-            ret_idx, basis, contrast, alpha, options=m_opts, modal_config=modal_cfg,
+        res = modal.evaluate_evolving_modal_constraints(
+            obs["data_vector"], obs["obs_covariance"], bg_cov,
+            snap_resp if snap_override is None else snap_override,
+            basis, contrast, alpha, options=m_opts, modal_config=modal_cfg,
         )
         return res, obs, bg_cov, bg_rec
 
@@ -355,12 +357,36 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
         "reverse_order_dense_518pix_Slepian11_zeromean_H2_scalar": float(r_d1_zeromean["c95"][a30]),
     }
 
-    # 8. Exact 141-snapshot discrete template mixture on Slepian H3 at alpha=0.30
-    mix_res = _compute_141_mixture_slepian_h3(
-        cfg, images_dir, ret_idx, B11, H3, obs11, bg_cov11, m_opts, alpha_target=0.30
-    )
-    mix_res["c95_mean_template"] = float(c11[a30])
-    mix_res["pct_shift"] = round((mix_res["c95_mixture"] - float(c11[a30])) / float(c11[a30]) * 100.0, 2)
+    # 8. Evolving mixture ESS & disjoint half-series time-stability on primary Slepian H3
+    mid = len(next(iter(snap_resp.values()))[0]) // 2
+    snap_h1 = {a: (t[:mid], am[:mid], ph[:mid]) for a, (t, am, ph) in snap_resp.items()}
+    snap_h2 = {a: (t[mid:], am[mid:], ph[mid:]) for a, (t, am, ph) in snap_resp.items()}
+    res_h1, _, _, _ = eval_cfg(B11, H3, bg_cov_override=bg_cov11, snap_override=snap_h1)
+    res_h2, _, _, _ = eval_cfg(B11, H3, bg_cov_override=bg_cov11, snap_override=snap_h2)
+    ess_arr = np.asarray(res11["ess_at_c95"], dtype=float)
+    c_h1 = np.asarray(res_h1["c95"], dtype=float)
+    c_h2 = np.asarray(res_h2["c95"], dtype=float)
+    low_mask = alpha <= 0.35 + 1e-9
+    evolving_diag = {
+        "windows_full": int(res11["state_count"]),
+        "windows_half1": int(res_h1["state_count"]),
+        "windows_half2": int(res_h2["state_count"]),
+        "ess_at_c95_by_alpha": {f"{float(a):.2f}": round(float(e), 2) for a, e in zip(alpha, ess_arr)},
+        "ess_low_min": int(round(float(np.min(ess_arr[low_mask])))),
+        "ess_low_max": int(round(float(np.max(ess_arr[low_mask])))),
+        "ess_alpha40": int(round(float(ess_arr[int(np.argmin(np.abs(alpha - 0.40)))]))),
+        "ess_alpha44": int(round(float(ess_arr[int(np.argmin(np.abs(alpha - 0.44)))]))),
+        "half1_c95_by_alpha": {f"{float(a):.2f}": round(float(v), 4) for a, v in zip(alpha, c_h1)},
+        "half2_c95_by_alpha": {f"{float(a):.2f}": round(float(v), 4) for a, v in zip(alpha, c_h2)},
+        "half1_pct_vs_full": {
+            f"{float(a):.2f}": round(float((v - c0) / c0 * 100.0), 2)
+            for a, v, c0 in zip(alpha, c_h1, c11)
+        },
+        "half2_pct_vs_full": {
+            f"{float(a):.2f}": round(float((v - c0) / c0 * 100.0), 2)
+            for a, v, c0 in zip(alpha, c_h2, c11)
+        },
+    }
 
     # 9. Primary Slepian H3 summary stats from constraints/report.json & results.npz
     npz = np.load(data_root / "analysis/constraints/results.npz")
@@ -398,7 +424,7 @@ def run_diagnostics(config_path: Path, data_root: Path, output_path: Path) -> di
         "spatial_kernel_checks": kernel_checks,
         "cross_block_grmhd": cross_block,
         "decomposition_alpha30": decomp_30,
-        "snapshot_mixture_slepian_h3_alpha30": mix_res,
+        "evolving_mixture_diagnostics": evolving_diag,
         "slepian_h3_summary": slepian_summary,
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -415,7 +441,7 @@ def format_tex_macros(d: dict) -> str:
     sk = d["spatial_kernel_checks"]
     cb = d["cross_block_grmhd"]
     dc = d["decomposition_alpha30"]
-    mx = d["snapshot_mixture_slepian_h3_alpha30"]
+    evd = d["evolving_mixture_diagnostics"]
     sm = d["slepian_h3_summary"]
     z_factor = dc["dense_518pix_Slepian11_zeromean_H2_matern52"] / dc["dense_518pix_Slepian12_0mode_H2_matern52"]
     macros = [
@@ -437,8 +463,15 @@ def format_tex_macros(d: dict) -> str:
         ("DiagCrossBlockChiSqDof", f"{cb['stationary_separable_model']['chi2_dof']:.2f}"),
         ("DiagCrossBlockShiftMinPct", f"{round(cb['stationary_separable_model']['min_pct'])}"),
         ("DiagCrossBlockShiftMaxPct", f"+{round(cb['stationary_separable_model']['max_pct'])}"),
-        ("DiagMixtureAlphaThirty", f"{mx['c95_mixture']:.2f}"),
-        ("DiagMixtureShiftPct", f"{mx['pct_shift']:.1f}"),
+        ("DiagEvolvingWindows", f"{evd['windows_full']}"),
+        ("DiagEvolvingHalfOneWindows", f"{evd['windows_half1']}"),
+        ("DiagEvolvingHalfTwoWindows", f"{evd['windows_half2']}"),
+        ("DiagEvolvingLowEssMin", f"{evd['ess_low_min']}"),
+        ("DiagEvolvingLowEssMax", f"{evd['ess_low_max']}"),
+        ("DiagEvolvingAlphaFortyEss", f"{evd['ess_alpha40']}"),
+        ("DiagEvolvingAlphaFortyFourEss", f"{evd['ess_alpha44']}"),
+        ("DiagEvolvingAlphaFortyFourHalfOne", f"{evd['half1_c95_by_alpha']['0.44']:.3f}"),
+        ("DiagEvolvingAlphaFortyFourHalfTwo", f"{evd['half2_c95_by_alpha']['0.44']:.3f}"),
         ("DiagDecompDenseScalar", f"{dc['dense_518pix_Slepian12_0mode_H2_scalar']:.3f}"),
         ("DiagDecompDenseMatern", f"{dc['dense_518pix_Slepian12_0mode_H2_matern52']:.3f}"),
         ("DiagDecompZeroMeanMatern", f"{dc['dense_518pix_Slepian11_zeromean_H2_matern52']:.2f}"),
