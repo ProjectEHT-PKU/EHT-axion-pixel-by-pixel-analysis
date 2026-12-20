@@ -1110,7 +1110,7 @@ def run(args):
     inputs.stage(
         ensemble,
         "eht:ensemble",
-        ["report.json", "axes.npz", "global.npz"],
+        ["report.json", "axes.npz", "global.npz", "stokes.npy"],
     )
     background_cube = image_cube(
         args.raptor_images.resolve(), None, config["raptor"]["background"]["resolution"]
@@ -1252,13 +1252,40 @@ def run(args):
             figures.radial_function(figure_dir, profiles, window, horizon, switch, RADIAL_SAMPLE_RG)
             figures.two_photon(figure_dir, TWO_EMITTER["left_ratio"], TWO_EMITTER["right_phi_degrees"])
             fov = config["shared"]["image"]["fov_uas"]
-            figures.signal_maps(figure_dir, frame, amplitude_deg, response["phase"], fov, TICKS)
+            n_img = int(config["shared"]["image"]["shape"])
             mean = expected_arrays["2d/amplitude_mean"][j["2d"]]
             fraction = expected_arrays["2d/amplitude_std"][j["2d"]] / mean
             spread = np.rad2deg(expected_arrays["1d/amplitude_std"][j["1d"]] * per_c)
-            figures.template_maps(
-                figure_dir, np.rad2deg(mean * per_c), fraction, sector_mean, spread, fov
+            mask_xy = None
+            if has_slepian and "selected_indices" in info["slepian_h3"]:
+                mask_xy = np.zeros((n_img, n_img), dtype=bool)
+                mask_xy.flat[np.asarray(info["slepian_h3"]["selected_indices"], dtype=int)] = True
+            figures.signal_maps(
+                figure_dir, frame, amplitude_deg, response["phase"], fraction, fov, TICKS, mask_xy=mask_xy
             )
+            figures.sector_template(figure_dir, sector_mean, spread)
+            if has_slepian and "basis" in info["slepian_h3"] and "data_vector" in info["slepian_h3"]:
+                s_obs = info["slepian_h3"]
+                eht_maps = np.load(ensemble / "stokes.npy", mmap_mode="r", allow_pickle=False)
+                mean_i = np.asarray(eht_maps[..., 0].mean(axis=(0, 1)), dtype=float)
+                mean_i = mean_i / mean_i.max()
+                mask_ne = mask_xy.T
+                basis_mat = np.asarray(s_obs["basis"], dtype=float)
+                r_modes = int(s_obs["mode_count"])
+                d_obs = np.asarray(s_obs["data_vector"], dtype=float).reshape(3, r_modes)
+                order = np.argsort(np.where(mask_ne)[1] * n_img + np.where(mask_ne)[0])
+                delta_proj = np.full((3, n_img, n_img), np.nan, dtype=float)
+                delta_proj[:, mask_ne] = np.rad2deg(d_obs @ basis_mat.T)[:, np.argsort(order)]
+                figures.observed_evpa(
+                    figure_dir,
+                    mean_i,
+                    delta_proj,
+                    mask_ne,
+                    axes["east_uas"],
+                    axes["north_uas"],
+                    fov,
+                    float(config["shared"]["image"]["blur_fwhm_uas"]),
+                )
             selected = {
                 d: (
                     np.rad2deg(background[d]["differences"]),
@@ -1305,23 +1332,17 @@ def run(args):
             }
             figures.limits(figure_dir, curves, features)
             if has_slepian:
-                modal_curves = {}
-                for track in ("slepian_h3", "beam_h3", "mode9_h3"):
-                    for data in DATA_WORDS:
-                        key = f"{data}-{track}"
-                        if key in report["results"]:
-                            modal_curves[(data, track)] = (
-                                report["results"][key]["alphas"],
-                                report["results"][key]["c95"],
-                            )
-                s_obs = info["slepian_h3"]
-                figures.bandlimited_closure(
+                s_main = report["results"]["observed-slepian_h3"]
+                s_zero = report["results"]["zero-data-slepian_h3"]
+                s_sec = report["results"]["observed-cor_fixed_background-1d"]
+                figures.constraints_main(
                     figure_dir,
-                    modal_curves,
-                    s_obs["eigenvalues"],
-                    int(s_obs["mode_count"]),
-                    float(s_obs["demeaned_shannon_number"]),
-                    float(s_obs["u_max_glambda"]),
+                    s_main["alphas"],
+                    HBAR_EV_S / scale.tg_seconds,
+                    s_main["c95"],
+                    s_zero["c95"],
+                    s_sec["c95"],
+                    s_main["b_alpha"],
                 )
         (out / "numbers.tex").write_text(numbers.tex())
         (out / "numbers.json").write_text(json.dumps(numbers.json(), indent=2, allow_nan=False) + "\n")

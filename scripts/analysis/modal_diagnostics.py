@@ -29,7 +29,7 @@ from scipy.linalg import cho_factor, cho_solve
 from scipy.optimize import minimize_scalar
 from scipy.special import logsumexp
 
-from eht_axion.analysis import modal
+from eht_axion.analysis import modal, paper_figures
 from eht_axion.analysis.expected_signal import _operator, alpha_responses
 from eht_axion.analysis.model import cloud_amplitude_scaling
 from eht_axion.analysis.posterior import posterior_upper_limit
@@ -543,6 +543,9 @@ def main(argv=None):
     p.add_argument(
         "--tex-output", type=Path, default=None, help="Optional path to write LaTeX diagnostic macros."
     )
+    p.add_argument(
+        "--fig-dir", type=Path, default=None, help="Optional directory to write modal_validation.pdf."
+    )
     add_data_root_option(p)
     args = p.parse_args(argv)
     fill_defaults(p, args, {})
@@ -550,6 +553,31 @@ def main(argv=None):
     if args.tex_output is not None:
         args.tex_output.parent.mkdir(parents=True, exist_ok=True)
         args.tex_output.write_text(format_tex_macros(res))
+    if args.fig_dir is not None:
+        import matplotlib.pyplot as plt
+
+        cfg = read_experiment(args.config)
+        rep = json.loads((Path(args.data_root) / "analysis/constraints/report.json").read_text())
+        npz_c = np.load(Path(args.data_root) / "analysis/constraints/results.npz", allow_pickle=False)
+        alphas = np.asarray(rep["results"]["observed-slepian_h3"]["alphas"], dtype=float)
+        c_main = np.asarray(rep["results"]["observed-slepian_h3"]["c95"], dtype=float)
+        c_beam = np.asarray(rep["results"]["observed-beam_h3"]["c95"], dtype=float)
+        trunc_ratios = {
+            k: np.asarray(v["c95"], dtype=float) / c_main
+            for k, v in res["truncation_stability"].items()
+        }
+        args.fig_dir.mkdir(parents=True, exist_ok=True)
+        with plt.rc_context(paper_figures.STYLE):
+            paper_figures.modal_validation(
+                args.fig_dir,
+                alphas,
+                c_beam / c_main,
+                trunc_ratios,
+                npz_c["observations/slepian_h3/eigenvalues"],
+                int(res["slepian_spectrum"]["mode_count"]),
+                float(res["slepian_spectrum"]["shannon_zero_mean"]),
+                float(cfg["analysis"]["modal"]["u_max_glambda"]),
+            )
     print(json.dumps(res, indent=2))
 
 

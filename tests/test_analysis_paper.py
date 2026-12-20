@@ -166,10 +166,15 @@ def data_root(tmp_path):
                 c95 = list(np.geomspace(100, 0.1, len(alphas)) * (1.5 if data == "observed" else 1))
                 results[f"{data}-{m}-{d}"] = dict(alphas=alphas, c95=c95, log10_c95=list(np.log10(c95)))
     b_vals = [0.03 * (a / 0.05) ** 1.75 for a in alphas]
+    sel_pix = np.arange(518, dtype=int)
+    basis_syn = np.linalg.qr(rng.standard_normal((518, 9)))[0]
     sections["observations"]["slepian_h3"] = dict(
-        pixel_count=518, mode_count=11, dimension=33,
+        pixel_count=518, mode_count=9, dimension=27,
         shannon_number=9.26, demeaned_shannon_number=8.45, u_max_glambda=8.3,
         eigenvalues=np.geomspace(0.97, 0.002, 30),
+        selected_indices=sel_pix,
+        basis=basis_syn,
+        data_vector=0.05 * rng.standard_normal(27),
     )
     sections["background"]["slepian_h3"] = dict(
         bg_eigenvalue_min=0.01,
@@ -246,6 +251,7 @@ def data_root(tmp_path):
                         ["total_I", "m_net", "m_resolved", "evpa_rad", "beta2_real", "beta2_imag"]),
                 ),
                 "axes.npz": arrays(east_uas=-coordinates, north_uas=coordinates),
+                "stokes.npy": array(stokes(rng, (4, 3, n, n))),
                 "report.json": text(dict(bunit="JY/PIXEL", frequency_hz=227.0707e9)),
             },
         ),
@@ -319,7 +325,7 @@ def test_run_writes_one_complete_paper_directory(data_root, pinned_checkout):
     assert not any(name.startswith(("NumGridCheck", "NumPriorCheck", "NumCovCheck")) for name in lookup)
     assert lookup["NumSnapshots"] == "141" and lookup["NumSpanTg"] == "140"
     assert lookup["NumCloudBAlphaThirty"] == "0.69"
-    assert lookup["NumSlepianPixels"] == "518" and lookup["NumSlepianModes"] == "11"
+    assert lookup["NumSlepianPixels"] == "518" and lookup["NumSlepianModes"] == "9"
     assert lookup["NumSlepianShannon"] == "8.45" and lookup["NumSlepianNullChiSqDof"] == "1.010"
     assert lookup["NumMaternEllShortUas"] == "7.66" and lookup["NumMaternEllLongUas"] == "8.81"
     assert "NumLimitSlepianAlphaTen" in lookup and "NumLimitSlepianGaMaxAlphaTen" in lookup

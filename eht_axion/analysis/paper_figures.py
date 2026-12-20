@@ -17,6 +17,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.collections import LineCollection  # noqa: E402
 from matplotlib.colors import LogNorm, TwoSlopeNorm  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
+from matplotlib.patches import Circle  # noqa: E402
 import numpy as np  # noqa: E402
 
 COLORS = ("#0072B2", "#D55E00", "#009E73")
@@ -44,12 +45,13 @@ FIGURES = (
     "radial_function",
     "two_photon",
     "signal_maps",
-    "template_maps",
+    "observed_evpa",
+    "constraints_main",
+    "sector_template",
     "background",
     "observational_uncertainty",
     "data_vs_model",
     "limits",
-    "bandlimited_closure",
 )
 
 
@@ -67,7 +69,7 @@ def grid(ax):
     ax.grid(alpha=0.18, linewidth=0.5)
 
 
-def sky(ax, image, fov, **kwargs):
+def sky(ax, image, fov, crop_uas=None, **kwargs):
     """Stored [x=-East, y=North] map as vector cells, East to the left; no data rotation."""
     edges = np.linspace(-fov / 2, fov / 2, image.shape[0] + 1)
     artist = ax.pcolormesh(
@@ -81,9 +83,11 @@ def sky(ax, image, fov, **kwargs):
         antialiased=False,
         **kwargs,
     )
-    ax.set(xlim=(fov / 2, -fov / 2), ylim=(-fov / 2, fov / 2), xlabel="East offset (μas)", aspect="equal")
-    ax.set_xticks([-40, 0, 40])
-    ax.set_yticks([-40, 0, 40])
+    half = fov / 2 if crop_uas is None else crop_uas
+    ticks = [-30, 0, 30] if crop_uas is not None else [-40, 0, 40]
+    ax.set(xlim=(half, -half), ylim=(-half, half), xlabel="East (μas)", aspect="equal")
+    ax.set_xticks(ticks)
+    ax.set_yticks(ticks)
     return artist
 
 
@@ -202,13 +206,15 @@ def two_photon(out, left_ratio, right_phi_degrees):
     save(fig, out, "two_photon")
 
 
-def signal_maps(out, frame, amplitude_deg, phase, fov, tick):
-    """frame: no-axion processed Stokes [x, y, IQUV]; tick: stride, I and P fractions, length."""
+def signal_maps(out, frame, amplitude_deg, phase, fraction, fov, tick, mask_xy=None):
+    """2x2 GRMHD response overview: I+EVPA, amplitude, phase, and 141-snapshot scatter."""
     i, q, u = (frame[..., k] for k in range(3))
     p = np.hypot(q, u)
     chi = 0.5 * np.arctan2(u, q)
-    fig, axes = plt.subplots(1, 3, figsize=(6.5, 3.25), layout="constrained")
-    intensity = sky(axes[0], i / i.max(), fov, cmap="afmhot", vmin=0, vmax=1)
+    crop = 45.0
+    fig, axes = plt.subplots(2, 2, figsize=(6.8, 6.9), layout="constrained")
+    ax_i, ax_a, ax_p, ax_s = axes.ravel()
+    intensity = sky(ax_i, i / i.max(), fov, crop_uas=crop, cmap="afmhot", vmin=0, vmax=1)
     tick_grid = np.zeros(i.shape, bool)
     tick_grid[:: tick["stride"], :: tick["stride"]] = True
     keep = (
@@ -228,58 +234,187 @@ def signal_maps(out, frame, amplitude_deg, phase, fov, tick):
         ),
         axis=1,
     )
-    axes[0].add_collection(LineCollection(segments, colors="#41C9F5", linewidths=0.9))
-    a_plot = sky(axes[1], amplitude_deg, fov, cmap="viridis", vmin=0)
-    phi_plot = sky(axes[2], phase, fov, cmap="twilight", vmin=-np.pi, vmax=np.pi)
-    axes[0].set_ylabel("North offset (μas)")
+    ax_i.add_collection(LineCollection(segments, colors="#FFFFFF", linewidths=0.85, alpha=0.9))
+    a_plot = sky(ax_a, amplitude_deg, fov, crop_uas=crop, cmap="viridis", vmin=0)
+    phi_plot = sky(ax_p, phase, fov, crop_uas=crop, cmap="twilight", vmin=-np.pi, vmax=np.pi)
+    s_plot = sky(
+        ax_s,
+        fraction,
+        fov,
+        crop_uas=crop,
+        cmap="magma",
+        norm=LogNorm(vmin=fraction.min(), vmax=fraction.max()),
+    )
+    if mask_xy is not None:
+        mask_ne = np.asarray(mask_xy, dtype=float).T
+        for ax in axes.ravel():
+            ax.contour(-coords, coords, mask_ne, levels=[0.5], colors="#36e5fa", linewidths=1.25)
+    for ax in (ax_i, ax_p):
+        ax.set_ylabel("North (μas)")
+    for ax in (ax_a, ax_s):
+        ax.tick_params(labelleft=False)
+    for ax in axes.ravel():
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(True)
+        ax.tick_params(direction="in", top=True, right=True, length=3)
     for ax, title in zip(
-        axes, ("(a) No-axion intensity + EVPA", "(b) Response amplitude", "(c) Response phase")
+        axes.ravel(),
+        (
+            "(a) Simulated intensity + EVPA",
+            "(b) Single-snapshot amplitude",
+            "(c) Single-snapshot phase",
+            "(d) Fractional time scatter",
+        ),
     ):
         ax.set_title(title)
-    colorbar(fig, axes[0], intensity, r"$I/I_{\max}$")
-    colorbar(fig, axes[1], a_plot, "$A/c$ (deg)")
-    cb = colorbar(fig, axes[2], phi_plot, r"$\phi$ (rad)")
-    cb.set_ticks([-np.pi, 0, np.pi], labels=[r"$-\pi$", "0", r"$\pi$"])
+    colorbar(fig, ax_i, intensity, r"$I/I_{\max}$")
+    colorbar(fig, ax_a, a_plot, r"$\mathcal{R}$ (deg per unit $c$)")
+    cb_p = colorbar(fig, ax_p, phi_plot, r"$\phi$ (rad)")
+    cb_p.set_ticks([-np.pi, 0, np.pi], labels=[r"$-\pi$", "0", r"$\pi$"])
+    cb_s = colorbar(fig, ax_s, s_plot, r"$\sigma_{\mathcal{R}}/\langle\mathcal{R}\rangle$ (log scale)")
+    ticks = [t for t in (0.1, 0.3, 1, 3) if fraction.min() <= t <= fraction.max()]
+    cb_s.set_ticks(ticks, labels=[f"{t:g}" for t in ticks])
+    cb_s.ax.minorticks_off()
     save(fig, out, "signal_maps")
     return int(keep.sum())
 
 
-def template_maps(out, mean_deg, fraction, curve_deg, spread_deg, fov):
-    fig, axes = plt.subplots(
-        1, 3, figsize=(6.5, 3.25), layout="constrained", gridspec_kw={"width_ratios": [1, 1, 1.15]}
+def observed_evpa(out, mean_intensity, delta_proj_deg, mask_ne, east_uas, north_uas, fov, beam_fwhm_uas):
+    """Real 2017 EHT mean intensity with bright-ring mask and 3 projected EVPA difference maps."""
+    half = fov / 2
+    extent = (half, -half, -half, half)
+    vmax = float(np.nanmax(np.abs(delta_proj_deg)))
+    vmax_round = max(14.0, float(np.ceil(vmax / 2.0) * 2.0))
+    fig, axs = plt.subplots(1, 4, figsize=(11.4, 3.55))
+    fig.subplots_adjust(left=0.055, right=0.99, top=0.88, bottom=0.245, wspace=0.10)
+    titles = ("(a) M87* · April 2017", "(b) April 6 − 5", "(c) April 10 − 6", "(d) April 11 − 10")
+    img = plot = None
+    for j, ax in enumerate(axs):
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(True)
+        if j == 0:
+            img = ax.imshow(mean_intensity, extent=extent, origin="lower", cmap="afmhot", vmin=0, vmax=1)
+            ax.contour(
+                east_uas, north_uas, mask_ne.astype(float), levels=[0.5], colors="#36e5fa", linewidths=1.3
+            )
+            ax.add_patch(
+                Circle((31.0, -31.0), beam_fwhm_uas / 2.0, lw=1.0, ec="white", fc="none", ls="--")
+            )
+            ax.set_ylabel("North (μas)")
+        else:
+            plot = ax.imshow(
+                delta_proj_deg[j - 1],
+                origin="lower",
+                extent=extent,
+                cmap="RdBu_r",
+                vmin=-vmax_round,
+                vmax=vmax_round,
+                interpolation="nearest",
+            )
+            ax.contour(
+                east_uas, north_uas, mean_intensity, levels=[0.25, 0.55, 0.85],
+                colors="k", alpha=0.38, linewidths=0.65,
+            )
+            ax.tick_params(labelleft=False)
+        ax.set_title(titles[j], fontsize=10, pad=8)
+        ax.set(xlim=(45, -45), ylim=(-45, 45), xticks=[30, 0, -30], yticks=[-30, 0, 30])
+        ax.tick_params(direction="in", top=True, right=True, length=3)
+        ax.set_xlabel("East (μas)", labelpad=2)
+    half_v = vmax_round / 2.0
+    cb_specs = (
+        (axs[0], img, [0, 0.5, 1], r"$\bar{I}/\bar{I}_{\max}$", 1.0),
+        (
+            axs[2], plot, [-vmax_round, -half_v, 0, half_v, vmax_round],
+            r"Projected $\delta\chi$ (deg)", 2.45,
+        ),
     )
-    m_plot = sky(axes[0], mean_deg, fov, cmap="viridis", vmin=0)
-    s_plot = sky(axes[1], fraction, fov, cmap="magma", norm=LogNorm(vmin=fraction.min(), vmax=fraction.max()))
-    axes[0].set_ylabel("North offset (μas)")
-    axes[0].set_title("(a) Mean response amplitude")
-    axes[1].set_title("(b) Fractional time scatter")
-    colorbar(fig, axes[0], m_plot, r"$\langle A\rangle/c$ (deg)")
-    cb = colorbar(fig, axes[1], s_plot, r"$\sigma_A/\langle A\rangle$ (log scale)")
-    ticks = [t for t in (0.1, 0.3, 1, 3) if fraction.min() <= t <= fraction.max()]
-    cb.set_ticks(ticks, labels=[f"{t:g}" for t in ticks])
-    cb.ax.minorticks_off()
-    theta = np.arange(len(curve_deg)) * 360 / len(curve_deg)
-    axes[2].plot(theta, curve_deg, color=COLORS[0])
-    axes[2].fill_between(
+    for ax, artist, ticks, lab, scale_w in cb_specs:
+        pos = ax.get_position()
+        width = pos.width * scale_w
+        cax = fig.add_axes([pos.x0 + (pos.width - width) / 2.0, 0.088, width, 0.032])
+        cb = fig.colorbar(artist, cax=cax, orientation="horizontal", ticks=ticks)
+        cb.ax.tick_params(labelsize=8.5, length=2, pad=2)
+        cb.ax.text(1.04, 0.5, lab, ha="left", va="center", transform=cb.ax.transAxes, fontsize=9)
+    save(fig, out, "observed_evpa")
+
+
+def constraints_main(out, alphas, mass_per_alpha_ev, main_obs, main_zero, sector_obs, b_alpha):
+    """Main two-panel physics constraint figure: c_95 and g_{a gamma gamma} a_max vs alpha & m_a."""
+    alphas = np.asarray(alphas, dtype=float)
+    main_obs = np.asarray(main_obs, dtype=float)
+    main_zero = np.asarray(main_zero, dtype=float)
+    sector_obs = np.asarray(sector_obs, dtype=float)
+    b_alpha = np.asarray(b_alpha, dtype=float)
+    conv = b_alpha / (2.0 * np.pi)
+    mass_scale = mass_per_alpha_ev / 1e-21  # 10^-21 eV per unit alpha
+
+    fig, axes = plt.subplots(1, 2, figsize=(8.6, 3.65), layout="constrained")
+    panels = (
+        (
+            axes[0], main_obs, main_zero, sector_obs,
+            r"$c_{95} = 2\pi g_{a\gamma\gamma} f_a$ (dimensionless)",
+            r"(a) Dimensionless coupling bound",
+        ),
+        (
+            axes[1], main_obs * conv, main_zero * conv, sector_obs * conv,
+            r"$g_{a\gamma\gamma} a_{\max}$ (rad)",
+            r"(b) Peak birefringence rotation bound",
+        ),
+    )
+    for ax, y_main, y_zero, y_sec, ylabel, title in panels:
+        ax.plot(
+            alphas, y_main, color=COLORS[0], linestyle="-", marker="o",
+            markersize=4.5, linewidth=2.1, label="Main analysis (2D Slepian)", zorder=4,
+        )
+        ax.plot(
+            alphas, y_zero, color=COLORS[0], linestyle="--",
+            linewidth=1.2, alpha=0.55, label="Zero-data benchmark", zorder=2,
+        )
+        ax.plot(
+            alphas, y_sec, color=COLORS[1], linestyle=":", marker="s",
+            markersize=3.2, linewidth=1.3, alpha=0.82, label="Azimuthal-sector reanalysis", zorder=3,
+        )
+        ax.set(yscale="log", xlabel=r"$\alpha$", ylabel=ylabel)
+        ax.set_xticks([0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.44])
+        ax.set_xticklabels(["0.10", "", "0.20", "", "0.30", "", "0.40", "0.44"])
+        ax.set_xlim(0.088, 0.452)
+        grid(ax)
+        secax = ax.secondary_xaxis(
+            "top", functions=(lambda a: a * mass_scale, lambda m: m / mass_scale)
+        )
+        secax.set_xlabel(r"Axion mass $m_a$ ($10^{-21}\,$eV)", fontsize=8.5, labelpad=5)
+        secax.set_xticks([2, 4, 6, 8, 9])
+        secax.tick_params(labelsize=8)
+        ax.set_title(title, pad=26, fontsize=9.5)
+    axes[0].legend(loc="upper right", frameon=False, fontsize=8)
+    axes[1].legend(loc="upper right", frameon=False, fontsize=8)
+    save(fig, out, "constraints_main")
+
+
+def sector_template(out, curve_deg, spread_deg):
+    """Appendix C: 1D azimuthal-sector response template and +-1 sigma snapshot scatter."""
+    fig, ax = plt.subplots(figsize=(5.0, 3.0), layout="constrained")
+    theta = np.arange(len(curve_deg)) * 360.0 / len(curve_deg)
+    ax.plot(theta, curve_deg, color=COLORS[0], linewidth=1.4, label="141-snapshot mean")
+    ax.fill_between(
         theta,
         curve_deg - spread_deg,
         curve_deg + spread_deg,
         color=COLORS[0],
         alpha=0.25,
-        label="±1σ over time",
+        label=r"$\pm 1\sigma$ over snapshots",
     )
-    axes[2].set(
+    ax.set(
         xlabel="Position angle (deg E of N)",
-        ylabel=r"$\langle A\rangle/c$ (deg)",
-        title="(c) 1D aperture template",
+        ylabel=r"$\langle\mathcal{R}\rangle$ (deg per unit $c$)",
+        title=r"$10^\circ$ azimuthal-sector template ($\alpha = 0.30$)",
         xlim=(0, 360),
         ylim=(0, None),
     )
-    axes[2].set_xticks([0, 90, 180, 270, 360])
-    axes[2].tick_params(axis="x", labelsize=8, rotation=45)
-    axes[2].legend(frameon=False, loc="lower right")
-    grid(axes[2])
-    save(fig, out, "template_maps")
+    ax.set_xticks([0, 90, 180, 270, 360])
+    ax.legend(frameon=False, loc="lower right")
+    grid(ax)
+    save(fig, out, "sector_template")
 
 
 def background(out, selected, unmasked):
@@ -427,7 +562,7 @@ def limits(out, results, features):
     ax.add_artist(leg1)
     ax.legend(
         [Line2D([], [], color=".2", linestyle=s) for s in ("-", "--")],
-        ("Observed", "Expected"),
+        ("Observed", "Zero-data benchmark"),
         loc="lower left",
         frameon=False,
         fontsize=8,
@@ -435,62 +570,15 @@ def limits(out, results, features):
     save(fig, out, "limits")
 
 
-def bandlimited_closure(out, modal_curves, slepian_spectrum, mode_count, demeaned_shannon, u_max_glambda):
-    """Bandlimited 2D Slepian/Beam + Matérn-5/2 H3 limits, sensitivity, and Slepian spectrum.
+def modal_validation(
+    out, alphas, beam_ratio, trunc_ratios, slepian_spectrum, mode_count, demeaned_shannon, u_max_glambda
+):
+    """Appendix B method validation: Slepian spectrum, restoring-beam basis ratio, and r=7,11,13 check."""
+    alphas = np.asarray(alphas, dtype=float)
+    fig, axes = plt.subplots(1, 3, figsize=(9.8, 3.2), layout="constrained")
 
-    modal_curves[(data, track)] = (alphas, c95) for track in {'slepian_h3', 'beam_h3'}.
-    """
-    fig, axes = plt.subplots(1, 3, figsize=(9.6, 3.15), layout="constrained")
-    track_specs = (
-        ("slepian_h3", f"Slepian patterns, $r={mode_count}$ (main)", COLORS[0], "-", "o"),
-        ("beam_h3", f"Restoring-beam patterns, $r={mode_count}$", COLORS[2], "--", "^"),
-    )
-
-    # Panel (a): Observed & zero-data c95
+    # Panel (a): 2D Slepian in-band energy spectrum
     ax = axes[0]
-    for track, label, color, ls, mk in track_specs:
-        if ("observed", track) not in modal_curves:
-            continue
-        alphas, c95_obs = modal_curves[("observed", track)]
-        ax.plot(alphas, c95_obs, color=color, linestyle=ls, marker=mk, markersize=3.5, label=label)
-        if ("zero-data", track) in modal_curves:
-            _, c95_zero = modal_curves[("zero-data", track)]
-            ax.plot(alphas, c95_zero, color=color, linestyle=ls, alpha=0.45, linewidth=0.9)
-    ax.set(yscale="log", xlabel=r"$\alpha$", ylabel=r"$c_{95}$ (dimensionless)", title="(a) Calibration-free limits")
-    ax.set_xticks([0.1, 0.2, 0.3, 0.4])
-    grid(ax)
-    ax.legend(loc="upper right", frameon=False, fontsize=7.5)
-
-    # Panel (b): Ratio relative to primary slepian_h3
-    ax = axes[1]
-    ref_alphas, ref_obs = modal_curves[("observed", "slepian_h3")]
-    ref_obs = np.asarray(ref_obs, dtype=float)
-    ax.axhspan(0.90, 1.10, color=COLORS[0], alpha=0.10, label="±10% band")
-    ax.axhline(1.0, color=COLORS[0], linewidth=1.0, alpha=0.7)
-    for track, label, color, ls, mk in track_specs:
-        if ("observed", track) not in modal_curves:
-            continue
-        alphas, c95_obs = modal_curves[("observed", track)]
-        ax.plot(
-            alphas,
-            np.asarray(c95_obs, dtype=float) / ref_obs,
-            color=color,
-            linestyle=ls,
-            marker=mk,
-            markersize=3.5,
-            label=label,
-        )
-    ax.set(
-        ylim=(0.75, 1.25),
-        xlabel=r"$\alpha$",
-        ylabel=r"$c_{95}$ / main analysis",
-        title="(b) Basis consistency",
-    )
-    ax.set_xticks([0.1, 0.2, 0.3, 0.4])
-    grid(ax)
-
-    # Panel (c): Exact 2D Slepian in-band energy spectrum
-    ax = axes[2]
     ev = np.asarray(slepian_spectrum, dtype=float)
     k_max = min(30, ev.size)
     ks = np.arange(1, k_max + 1)
@@ -499,15 +587,63 @@ def bandlimited_closure(out, modal_curves, slepian_spectrum, mode_count, demeane
     if k_max > 15:
         ax.axvspan(15.5, k_max + 0.5, color="#cc3311", alpha=0.07)
     ax.plot(ks, ev[:k_max], "o-", color=COLORS[0], markersize=3.2, linewidth=1.3)
-    ax.axvline(float(demeaned_shannon), color=".2", linestyle=":", linewidth=1.1, label=rf"$N_S^{{(0)}}={demeaned_shannon:.2f}$")
-    ax.axvline(float(mode_count), color=COLORS[0], linestyle="--", linewidth=1.2, label=f"$r={mode_count}$")
+    ax.axvline(
+        float(demeaned_shannon), color=".2", linestyle=":", linewidth=1.1,
+        label=rf"$N_S^{{(0)}}={demeaned_shannon:.2f}$",
+    )
+    ax.axvline(
+        float(mode_count), color=COLORS[0], linestyle="--", linewidth=1.2, label=f"$r={mode_count}$"
+    )
     ax.set(
         xlim=(0.5, k_max + 0.5),
         ylim=(-0.03, 1.05),
         xlabel="Slepian eigenmode $k$",
         ylabel=rf"In-band energy $\lambda_k$ ($|u| \leq {u_max_glambda:.1f}\,\mathrm{{G}}\lambda$)",
-        title="(c) 2D Slepian spectrum",
+        title="(a) 2D Slepian spectrum",
     )
     grid(ax)
     ax.legend(loc="upper right", frameon=False, fontsize=7.5)
-    save(fig, out, "bandlimited_closure")
+
+    # Panel (b): Restoring-beam basis ratio vs main Slepian r=9
+    ax = axes[1]
+    ax.axhspan(0.90, 1.10, color=COLORS[0], alpha=0.09, label=r"$\pm 10\%$ band")
+    ax.axhline(1.0, color=COLORS[0], linewidth=1.0, alpha=0.75)
+    ax.plot(
+        alphas, np.asarray(beam_ratio, dtype=float),
+        color=COLORS[2], linestyle="--", marker="^", markersize=4.0,
+        label=f"Restoring-beam ($r={mode_count}$)",
+    )
+    ax.set(
+        ylim=(0.74, 1.16),
+        xlabel=r"$\alpha$",
+        ylabel=rf"$c_{{95}}^{{\rm beam}} / c_{{95}}^{{\rm main}}$ ($r={mode_count}$)",
+        title="(b) Restoring-beam basis check",
+    )
+    ax.set_xticks([0.1, 0.2, 0.3, 0.4])
+    grid(ax)
+    ax.legend(loc="lower right", frameon=False, fontsize=7.5)
+
+    # Panel (c): Truncation stability r=7, 11, 13 relative to primary r=9
+    ax = axes[2]
+    ax.axhline(1.0, color=COLORS[0], linewidth=1.0, alpha=0.75, label=f"$r={mode_count}$ (main)")
+    trunc_specs = (
+        ("r=7", COLORS[1], "--", "s"),
+        ("r=11", COLORS[2], "-.", "^"),
+        ("r=13", "#7E57C2", ":", "d"),
+    )
+    for label_r, color, ls, mk in trunc_specs:
+        if label_r in trunc_ratios:
+            ax.plot(
+                alphas, np.asarray(trunc_ratios[label_r], dtype=float),
+                color=color, linestyle=ls, marker=mk, markersize=3.5, linewidth=1.3, label=f"${label_r}$",
+            )
+    ax.set(
+        ylim=(0.72, 1.66),
+        xlabel=r"$\alpha$",
+        ylabel=rf"$c_{{95}}(r) / c_{{95}}({mode_count})$",
+        title="(c) Truncation-rank stability",
+    )
+    ax.set_xticks([0.1, 0.2, 0.3, 0.4])
+    grid(ax)
+    ax.legend(loc="upper center", ncol=2, frameon=False, fontsize=7.5)
+    save(fig, out, "modal_validation")
