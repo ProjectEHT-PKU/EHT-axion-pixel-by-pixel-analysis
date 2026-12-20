@@ -234,7 +234,8 @@ def signal_maps(out, frame, amplitude_deg, phase, fraction, fov, tick, mask_xy=N
         ),
         axis=1,
     )
-    ax_i.add_collection(LineCollection(segments, colors="#FFFFFF", linewidths=0.85, alpha=0.9))
+    ax_i.add_collection(LineCollection(segments, colors="#000000", linewidths=1.7, alpha=0.85))
+    ax_i.add_collection(LineCollection(segments, colors="#FFFFFF", linewidths=0.85, alpha=0.95))
     a_plot = sky(ax_a, amplitude_deg, fov, crop_uas=crop, cmap="viridis", vmin=0)
     phi_plot = sky(ax_p, phase, fov, crop_uas=crop, cmap="twilight", vmin=-np.pi, vmax=np.pi)
     s_plot = sky(
@@ -391,11 +392,11 @@ def constraints_main(out, alphas, mass_per_alpha_ev, main_obs, main_zero, sector
     save(fig, out, "constraints_main")
 
 
-def sector_template(out, curve_deg, spread_deg):
+def sector_template(out, curve_deg, spread_deg, selected_angles=None):
     """Appendix C: 1D azimuthal-sector response template and +-1 sigma snapshot scatter."""
     fig, ax = plt.subplots(figsize=(5.0, 3.0), layout="constrained")
     theta = np.arange(len(curve_deg)) * 360.0 / len(curve_deg)
-    ax.plot(theta, curve_deg, color=COLORS[0], linewidth=1.4, label="141-snapshot mean")
+    ax.plot(theta, curve_deg, color=COLORS[0], linewidth=1.4, label="Full 360° profile (141-snapshot mean)")
     ax.fill_between(
         theta,
         curve_deg - spread_deg,
@@ -404,6 +405,18 @@ def sector_template(out, curve_deg, spread_deg):
         alpha=0.25,
         label=r"$\pm 1\sigma$ over snapshots",
     )
+    if selected_angles is not None:
+        sel = np.asarray(selected_angles, dtype=int)
+        ax.scatter(
+            theta[sel],
+            curve_deg[sel],
+            s=22,
+            color=COLORS[1],
+            edgecolors="white",
+            linewidths=0.5,
+            zorder=4,
+            label=f"Selected sectors ({len(sel)})",
+        )
     ax.set(
         xlabel="Position angle (deg E of N)",
         ylabel=r"$\langle\mathcal{R}\rangle$ (deg per unit $c$)",
@@ -412,7 +425,7 @@ def sector_template(out, curve_deg, spread_deg):
         ylim=(0, None),
     )
     ax.set_xticks([0, 90, 180, 270, 360])
-    ax.legend(frameon=False, loc="lower right")
+    ax.legend(frameon=False, loc="lower right", fontsize=7.5)
     grid(ax)
     save(fig, out, "sector_template")
 

@@ -1263,7 +1263,9 @@ def run(args):
             figures.signal_maps(
                 figure_dir, frame, amplitude_deg, response["phase"], fraction, fov, TICKS, mask_xy=mask_xy
             )
-            figures.sector_template(figure_dir, sector_mean, spread)
+            figures.sector_template(
+                figure_dir, sector_mean, spread, selected_angles=obs["1d"]["selected_indices"]
+            )
             if has_slepian and "basis" in info["slepian_h3"] and "data_vector" in info["slepian_h3"]:
                 s_obs = info["slepian_h3"]
                 eht_maps = np.load(ensemble / "stokes.npy", mmap_mode="r", allow_pickle=False)
