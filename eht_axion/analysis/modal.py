@@ -660,7 +660,7 @@ def evaluate_modal_constraints(
     options: LimitOptions,
     modal_config: Mapping,
 ) -> dict:
-    """Evaluate 9-mode H3 Bayesian upper limits on c and model-independent g_{a gamma gamma}*a_max."""
+    """Evaluate calibration-free modal H3 Bayesian upper limits on c and g_{a gamma gamma}*a_max."""
     alpha_grid = np.asarray(alphas, dtype=float)
     d = np.asarray(data_vector, dtype=float)
     size = d.size
