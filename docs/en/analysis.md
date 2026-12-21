@@ -141,8 +141,9 @@ Alongside the legacy `1D` azimuthal-sector (`H2`) track (retained for direct com
 ## Paper outputs (`scripts/analysis/paper.py`)
 
 `scripts/analysis/paper.py` collects all manuscript assets into stage `analysis:paper` without refitting anything:
-- `figures/`: eight deterministic vector PDFs (`radial_function`, `two_photon`, `signal_maps`, `template_maps`, `background`, `observational_uncertainty`, `data_vs_model`, `limits`);
+- `figures/`: eleven vector PDFs (see [data layout](data-layout.md)). `constraints_main` compares the two observed coupling curves, `peak_rotation` shows their conversion in the appendix, and `limits` compares the sector error models. Zero-data runs are retained for internal diagnostics only;
 - `numbers.tex` and `numbers.json` (`analysis-paper-numbers`): digit-free `\newcommand{\Num...}{...}` macros paired with unrounded values and exact data sources;
-- `table-limits.tex` and `table-chi2.tex`: LaTeX `tabular` environments for observed $c_{95}$ and $\chi^2$ at `PAPER_ALPHA = 0.30`.
+- `table-modal-limits.tex` and `table-peak-rotation.tex`: observed coupling limits and the corresponding main-analysis peak rotations, respectively;
+- `table-limits.tex` and `table-chi2.tex`: sector limits and $\chi^2$ at `PAPER_ALPHA = 0.30`.
 
 Presentation constants (`PAPER_ALPHA = 0.30`, `PAPER_SNAPSHOT_LABEL = 2300`, EVPA tick settings, radial sample radii `5, 10, 20` $r_g$, and two-emitter check parameters) are recorded in the manifest, and the radial window $W(r) = \exp[-(r/r_w)^n]$ is parsed directly from `src/axion.c` of the `RAPTOR` checkout (`--raptor-source-root` / `EHT_RAPTOR_SOURCE_ROOT`), which must be clean at `raptor.source.commit` (the commit identifies the file, so it is not a stage input). The radial tables come from `--radial-low` / `--radial-high`, else the [input layout](data-layout.md#input-layout), else the paths in `raptor/plan.json`, and must match the SHA-256 recorded in the plan.

@@ -334,13 +334,37 @@ def test_run_writes_one_complete_paper_directory(data_root, pinned_checkout):
     assert lookup["NumModeNineNullChiSqDof"] == "1.001"
     assert "NumLimitModeNineAlphaTen" in lookup and "NumLimitModeNineGaMaxAlphaTen" in lookup
     assert "NumLimitTwoDCorBgGaMaxAlphaTen" not in lookup
-    assert (out / "table-modal-limits.tex").read_text().startswith(r"\begin{tabular}")
+    modal = (out / "table-modal-limits.tex").read_text()
+    peak = (out / "table-peak-rotation.tex").read_text()
+    assert modal.startswith(r"\begin{tabular}{c ccc}") and r"a_{\max}" not in modal
+    assert "zero-data" not in modal and "zero-data" not in peak
+    assert r"$g_{a\gamma\gamma} a_{\max}$ [rad]" in peak
+    assert "0.10 & " + lookup["NumLimitSlepianAlphaTen"] + " & " in modal
+    assert "0.10 & $" + lookup["NumLimitSlepianGaMaxAlphaTen"] + "$" in peak
     assert values["NumWindowRadiusRg"]["source"] == paper.AXION_SOURCE
     assert (out / "table-limits.tex").read_text().startswith(r"\begin{tabular}")
     assert r"\multicolumn{3}{c}{5 azimuthal sectors}" in (out / "table-limits.tex").read_text()
     with pytest.raises(FileExistsError):
         paper.main(["--data-root", str(data_root), "--no-env-file",
                     "--raptor-source-root", source_root(data_root)])
+
+
+def test_observed_constraint_curves(monkeypatch, tmp_path):
+    plotted = {}
+
+    def record(fig, out, name):
+        assert len(fig.axes) == 1
+        plotted[name] = [line.get_ydata() for line in fig.axes[0].lines]
+        figures.plt.close(fig)
+
+    monkeypatch.setattr(figures, "save", record)
+    alphas, main, sector, b = [0.1, 0.3], [60, 1.6], [90, 1.1], np.array([0.1, 0.69])
+    figures.constraint_figures(tmp_path, alphas, 2e-20, main, sector, b)
+    np.testing.assert_allclose(plotted["constraints_main"], [main, sector])
+    np.testing.assert_allclose(plotted["peak_rotation"], np.array([main, sector]) * b / (2 * np.pi))
+    sectors = {mode: {"alphas": alphas, "c95": [k + 1, k + 2]} for k, mode in enumerate(MODES)}
+    figures.limits(tmp_path, sectors, {"1d": 24})
+    np.testing.assert_allclose(plotted["limits"], [[1, 2], [2, 3], [3, 4]])
 
 
 def test_pinned_raptor_checkout_is_required(data_root, tmp_path):

@@ -8,7 +8,9 @@ and src/axion.c of the pinned RAPTOR checkout (raptor.source), and writes:
   figures/*.pdf      vector figures
   numbers.tex        one \\newcommand per number quoted in the paper, with its source
   numbers.json       the same values, unrounded numbers and sources
-  table-limits.tex   complete tabular environment of the observed limits
+  table-limits.tex   observed sector limits
+  table-modal-limits.tex   observed coupling limits
+  table-peak-rotation.tex  corresponding peak rotation limits for the appendix
   table-chi2.tex     complete tabular environment of the chi^2 values at PAPER_ALPHA
 
 Nothing is refitted: limits, fits and covariances are copied from the saved products.
@@ -972,47 +974,39 @@ def add_modal_summary(numbers, info, background, cases, results):
 
 
 def table_modal_limits(results):
+    """Observed c95 only; keep peak rotation in its own appendix table."""
     if "observed-slepian_h3" in results:
-        s_obs = results["observed-slepian_h3"]
-        b_obs = results.get("observed-beam_h3")
-        leg_1d = results.get("observed-cor_fixed_background-1d", {})
-        lines = [
-            r"\begin{tabular}{c cc c c}",
+        main = results["observed-slepian_h3"]
+        controls = [results.get("observed-beam_h3"), results.get("observed-cor_fixed_background-1d")]
+        header = [
+            r"\begin{tabular}{c ccc}",
             r"\hline",
-            r" & \multicolumn{2}{c}{Main analysis} & Restoring-beam basis & Azimuthal sectors \\",
-            r"$\alpha$ & $c_{95}$ & $g_{a\gamma\gamma} a_{\max}$ [rad] & $c_{95}$ & $c_{95}$ \\",
-            r"\hline",
+            r" & Main analysis & Restoring-beam basis & Azimuthal sectors \\",
+            r"$\alpha$ & $c_{95}$ & $c_{95}$ & $c_{95}$ \\",
         ]
-        for idx, alpha in enumerate(s_obs["alphas"]):
-            row = [
-                f"{alpha:.2f}",
-                sig(s_obs["c95"][idx], 3),
-                f"${sci(s_obs['ga_max_rad'][idx], 2)}$",
-                sig(b_obs["c95"][idx], 3) if b_obs is not None else "--",
-                sig(leg_1d["c95"][idx], 3) if "c95" in leg_1d else "--",
-            ]
-            lines.append(" & ".join(row) + r" \\")
-        lines += [r"\hline", r"\end{tabular}"]
-        return "\n".join(lines) + "\n"
+    else:
+        main = results["observed-mode9_h3"]
+        controls = []
+        header = [r"\begin{tabular}{cc}", r"\hline", r"$\alpha$ & $c_{95}$ \\"]
+    lines = [*header, r"\hline"]
+    for idx, alpha in enumerate(main["alphas"]):
+        row = [f"{alpha:.2f}", sig(main["c95"][idx], 3)]
+        row.extend(sig(ctrl["c95"][idx], 3) if ctrl is not None else "--" for ctrl in controls)
+        lines.append(" & ".join(row) + r" \\")
+    lines += [r"\hline", r"\end{tabular}"]
+    return "\n".join(lines) + "\n"
 
-    m_obs = results["observed-mode9_h3"]
-    m_zero = results.get("zero-data-mode9_h3")
+
+def table_peak_rotation(main):
+    """The original main-analysis peak-rotation column, in radians."""
     lines = [
-        r"\begin{tabular}{c ccc}",
+        r"\begin{tabular}{cc}",
         r"\hline",
-        r"$\alpha$ & $c_{95}$ (obs) & $c_{95}$ (zero-data) & "
-        r"$g_{a\gamma\gamma} a_{\max}$ [rad] \\",
+        r"$\alpha$ & $g_{a\gamma\gamma} a_{\max}$ [rad] \\",
         r"\hline",
     ]
-    for idx, alpha in enumerate(m_obs["alphas"]):
-        z_val = sig(m_zero["c95"][idx], 3) if m_zero is not None else "--"
-        row = [
-            f"{alpha:.2f}",
-            sig(m_obs["c95"][idx], 3),
-            z_val,
-            f"${sci(m_obs['ga_max_rad'][idx], 2)}$",
-        ]
-        lines.append(" & ".join(row) + r" \\")
+    for alpha, angle in zip(main["alphas"], main["ga_max_rad"], strict=True):
+        lines.append(f"{alpha:.2f} & ${sci(angle, 2)}$" + r" \\")
     lines += [r"\hline", r"\end{tabular}"]
     return "\n".join(lines) + "\n"
 
@@ -1323,27 +1317,16 @@ def run(args):
             figures.data_vs_model(
                 figure_dir, fits, PAPER_ALPHA, config["analysis"]["features"]["sector_spacing_degrees"]
             )
-            curves = {
-                (data, mode, d): (
-                    report["results"][f"{data}-{mode}-{d}"]["alphas"],
-                    report["results"][f"{data}-{mode}-{d}"]["c95"],
-                )
-                for data in DATA_WORDS
-                for mode in MODES
-                for d in DIMENSIONS
-            }
-            figures.limits(figure_dir, curves, features)
+            sectors = {mode: report["results"][f"observed-{mode}-1d"] for mode in MODES}
+            figures.limits(figure_dir, sectors, features)
             if has_slepian:
                 s_main = report["results"]["observed-slepian_h3"]
-                s_zero = report["results"]["zero-data-slepian_h3"]
-                s_sec = report["results"]["observed-cor_fixed_background-1d"]
-                figures.constraints_main(
+                figures.constraint_figures(
                     figure_dir,
                     s_main["alphas"],
                     HBAR_EV_S / scale.tg_seconds,
                     s_main["c95"],
-                    s_zero["c95"],
-                    s_sec["c95"],
+                    sectors["cor_fixed_background"]["c95"],
                     s_main["b_alpha"],
                 )
         (out / "numbers.tex").write_text(numbers.tex())
@@ -1352,6 +1335,8 @@ def run(args):
         (out / "table-chi2.tex").write_text(table_chi2(rows))
         if has_modal:
             (out / "table-modal-limits.tex").write_text(table_modal_limits(report["results"]))
+            main = report["results"]["observed-slepian_h3" if has_slepian else "observed-mode9_h3"]
+            (out / "table-peak-rotation.tex").write_text(table_peak_rotation(main))
     print(f"PAPER OUTPUT {destination}: {len(numbers.items)} numbers, {len(figures.FIGURES)} figures")
     return destination
 

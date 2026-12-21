@@ -16,7 +16,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.collections import LineCollection  # noqa: E402
 from matplotlib.colors import LogNorm, TwoSlopeNorm  # noqa: E402
-from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Circle  # noqa: E402
 import numpy as np  # noqa: E402
 
@@ -47,6 +46,7 @@ FIGURES = (
     "signal_maps",
     "observed_evpa",
     "constraints_main",
+    "peak_rotation",
     "sector_template",
     "background",
     "observational_uncertainty",
@@ -339,57 +339,36 @@ def observed_evpa(out, mean_intensity, delta_proj_deg, mask_ne, east_uas, north_
     save(fig, out, "observed_evpa")
 
 
-def constraints_main(out, alphas, mass_per_alpha_ev, main_obs, main_zero, sector_obs, b_alpha):
-    """Main two-panel physics constraint figure: c_95 and g_{a gamma gamma} a_max vs alpha & m_a."""
-    alphas = np.asarray(alphas, dtype=float)
+def constraint_figures(out, alphas, mass_per_alpha_ev, main_obs, sector_obs, b_alpha):
+    """The two observed limits, in coupling units (main text) and rotation units (appendix)."""
     main_obs = np.asarray(main_obs, dtype=float)
-    main_zero = np.asarray(main_zero, dtype=float)
     sector_obs = np.asarray(sector_obs, dtype=float)
-    b_alpha = np.asarray(b_alpha, dtype=float)
-    conv = b_alpha / (2.0 * np.pi)
+    conv = np.asarray(b_alpha, dtype=float) / (2.0 * np.pi)
     mass_scale = mass_per_alpha_ev / 1e-21  # 10^-21 eV per unit alpha
 
-    fig, axes = plt.subplots(1, 2, figsize=(8.6, 3.65), layout="constrained")
-    panels = (
-        (
-            axes[0], main_obs, main_zero, sector_obs,
-            r"$c_{95} = 2\pi g_{a\gamma\gamma} f_a$ (dimensionless)",
-            r"(a) Dimensionless coupling bound",
-        ),
-        (
-            axes[1], main_obs * conv, main_zero * conv, sector_obs * conv,
-            r"$g_{a\gamma\gamma} a_{\max}$ (rad)",
-            r"(b) Peak birefringence rotation bound",
-        ),
-    )
-    for ax, y_main, y_zero, y_sec, ylabel, title in panels:
+    for name, scale, ylabel in (
+        ("constraints_main", 1.0, r"$c_{95}$ (dimensionless)"),
+        ("peak_rotation", conv, r"$g_{a\gamma\gamma} a_{\max}$ (rad)"),
+    ):
+        fig, ax = plt.subplots(figsize=(5.4, 3.45), layout="constrained")
         ax.plot(
-            alphas, y_main, color=COLORS[0], linestyle="-", marker="o",
-            markersize=4.5, linewidth=2.1, label="Main analysis (2D Slepian)", zorder=4,
+            alphas, main_obs * scale, color=COLORS[0], marker="o",
+            markersize=4.5, linewidth=2.0, label="Main analysis (2D Slepian)", zorder=4,
         )
         ax.plot(
-            alphas, y_zero, color=COLORS[0], linestyle="--",
-            linewidth=1.2, alpha=0.55, label="Zero-data benchmark", zorder=2,
+            alphas, sector_obs * scale, color=COLORS[1], linestyle=":", marker="s",
+            markersize=3.6, linewidth=1.6, label="Azimuthal-sector reanalysis", zorder=3,
         )
-        ax.plot(
-            alphas, y_sec, color=COLORS[1], linestyle=":", marker="s",
-            markersize=3.2, linewidth=1.3, alpha=0.82, label="Azimuthal-sector reanalysis", zorder=3,
-        )
-        ax.set(yscale="log", xlabel=r"$\alpha$", ylabel=ylabel)
-        ax.set_xticks([0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.44])
-        ax.set_xticklabels(["0.10", "", "0.20", "", "0.30", "", "0.40", "0.44"])
-        ax.set_xlim(0.088, 0.452)
+        ax.set(yscale="log", xlabel=r"$\alpha$", ylabel=ylabel, xlim=(0.088, 0.452))
+        ax.set_xticks(alphas)
         grid(ax)
         secax = ax.secondary_xaxis(
             "top", functions=(lambda a: a * mass_scale, lambda m: m / mass_scale)
         )
-        secax.set_xlabel(r"Axion mass $m_a$ ($10^{-21}\,$eV)", fontsize=8.5, labelpad=5)
+        secax.set_xlabel(r"Axion mass $m_a$ ($10^{-21}\,$eV)")
         secax.set_xticks([2, 4, 6, 8, 9])
-        secax.tick_params(labelsize=8)
-        ax.set_title(title, pad=26, fontsize=9.5)
-    axes[0].legend(loc="upper right", frameon=False, fontsize=8)
-    axes[1].legend(loc="upper right", frameon=False, fontsize=8)
-    save(fig, out, "constraints_main")
+        ax.legend(loc="upper right", frameon=False)
+        save(fig, out, name)
 
 
 def sector_template(out, curve_deg, spread_deg, selected_angles=None):
@@ -543,20 +522,12 @@ def data_vs_model(out, entries, alpha, sector_spacing):
     save(fig, out, "data_vs_model")
 
 
-def limits(out, results, features):
-    """results[(data, mode, '1d')] = (alphas, c95); data in {'observed', 'zero-data'}."""
+def limits(out, sector_results, features):
+    """Observed sector limits under the three error models."""
     fig, ax = plt.subplots(figsize=(5.0, 3.3), layout="constrained")
-    for mode, color in zip(MODES, COLORS):
-        for data, style in (("observed", "-"), ("zero-data", "--")):
-            alphas, c95 = results[(data, mode, "1d")]
-            ax.plot(
-                alphas,
-                c95,
-                linestyle=style,
-                color=color,
-                marker="o" if data == "observed" else None,
-                markersize=3.2,
-            )
+    for mode, color, label in zip(MODES, COLORS, MODE_LABELS):
+        result = sector_results[mode]
+        ax.plot(result["alphas"], result["c95"], color=color, marker="o", markersize=3.2, label=label)
     ax.set(
         yscale="log",
         xlabel=r"$\alpha$",
@@ -565,21 +536,7 @@ def limits(out, results, features):
     )
     ax.set_xticks([0.1, 0.2, 0.3, 0.4])
     grid(ax)
-    leg1 = ax.legend(
-        [Line2D([], [], color=c) for c in COLORS],
-        MODE_LABELS,
-        loc="upper right",
-        frameon=False,
-        fontsize=8,
-    )
-    ax.add_artist(leg1)
-    ax.legend(
-        [Line2D([], [], color=".2", linestyle=s) for s in ("-", "--")],
-        ("Observed", "Zero-data benchmark"),
-        loc="lower left",
-        frameon=False,
-        fontsize=8,
-    )
+    ax.legend(loc="upper right", frameon=False, fontsize=8)
     save(fig, out, "limits")
 
 

@@ -126,10 +126,11 @@ CONSTRAINTS/                     stage analysis:constraints
   constraints_modal.csv          dense 9-mode H3 table: data, alpha, b_alpha, c95,
                                  log10_c95, ga_max_rad, delta_chi2_max
 PAPER/                           stage analysis:paper
-  figures/<name>.pdf             radial_function, two_photon, signal_maps, template_maps, background,
-                                 observational_uncertainty, data_vs_model, limits
+  figures/<name>.pdf             radial_function, two_photon, signal_maps, observed_evpa, constraints_main,
+                                 peak_rotation, sector_template, background, observational_uncertainty,
+                                 data_vs_model, limits
   numbers.tex, numbers.json      quoted paper macros, unrounded values, and sources
-  table-limits.tex, table-chi2.tex, table-modal-limits.tex
+  table-limits.tex, table-chi2.tex, table-modal-limits.tex, table-peak-rotation.tex
 ```
 
 **Indexing conventions in analysis products:**
