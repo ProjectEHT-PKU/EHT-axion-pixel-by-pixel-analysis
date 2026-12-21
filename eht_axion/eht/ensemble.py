@@ -135,3 +135,112 @@ def map_evpa(samples):
 def global_values(samples, east, north):
     """GLOBAL_COLUMNS of every image of a (draws, y, x, IQUV) day ensemble."""
     return np.array([global_diagnostics(image, east, north) for image in samples], dtype=np.float64)
+
+
+def fft_shift_stokes(maps, dy: float, dx: float) -> np.ndarray:
+    """Apply sub-pixel Fourier shift (dy along y/North, dx along x/-East) to (..., ny, nx, 4) Stokes."""
+    arr = np.asarray(maps, dtype=np.float64)
+    if dy == 0.0 and dx == 0.0:
+        return arr.copy()
+    ny, nx = arr.shape[-3], arr.shape[-2]
+    ky = np.fft.fftfreq(ny)[:, None]
+    kx = np.fft.fftfreq(nx)[None, :]
+    phase = np.exp(-2j * np.pi * (ky * float(dy) + kx * float(dx)))
+    # Shift along axes (-3, -2) for all draws and Stokes channels simultaneously.
+    shifted = np.fft.ifft2(
+        np.fft.fft2(arr, axes=(-3, -2)) * phase[..., None], axes=(-3, -2)
+    ).real
+    return shifted
+
+
+def _nxcorr2d(a: np.ndarray, b: np.ndarray) -> float:
+    """Zero-mean 2D normalized cross-correlation."""
+    a0 = a - a.mean()
+    b0 = b - b.mean()
+    denom = float(np.linalg.norm(a0) * np.linalg.norm(b0))
+    if denom <= 0.0:
+        return 0.0
+    return float(np.sum(a0 * b0) / denom)
+
+
+_ALIGNMENT_MAX_SHIFT_PIXELS = 4.0
+_ALIGNMENT_COARSE_STEP = 0.25
+
+
+def align_ensemble_stokes_i(
+    ensemble_maps,
+    *,
+    pixel_uas: float,
+    ref_day_index: int | None = None,
+):
+    """Align multi-day EHT Stokes ensembles to a reference day by Stokes I 2D cross-correlation.
+
+    Following EHT Paper VII Sec. 5.3, each day's mean Stokes I image is aligned to the
+    reference day (default: last day, Apr 11) by maximizing the zero-mean 2D normalized
+    cross-correlation over sub-pixel Fourier shifts, and the identical shift is applied to
+    all four Stokes channels (I, Q, U, V) of every D-term draw on that day.
+    """
+    from scipy.optimize import minimize
+
+    n_days = len(ensemble_maps)
+    ref_idx = (n_days - 1) if ref_day_index is None else (ref_day_index % n_days)
+    i_means = [np.asarray(ensemble_maps[d][..., 0].mean(axis=0), dtype=np.float64) for d in range(n_days)]
+    i_ref = i_means[ref_idx]
+    ref_norm = float(np.linalg.norm(i_ref - i_ref.mean()))
+    grid = np.arange(
+        -_ALIGNMENT_MAX_SHIFT_PIXELS,
+        _ALIGNMENT_MAX_SHIFT_PIXELS + 0.5 * _ALIGNMENT_COARSE_STEP,
+        _ALIGNMENT_COARSE_STEP,
+    )
+    ny, nx = i_ref.shape
+    ky = np.fft.fftfreq(ny)[:, None]
+    kx = np.fft.fftfreq(nx)[None, :]
+
+    def shift_2d(img_fft, dy, dx):
+        return np.fft.ifft2(img_fft * np.exp(-2j * np.pi * (ky * dy + kx * dx))).real
+
+    aligned = []
+    shifts_pix = []
+    shifts_uas = []
+    corr_before = []
+    corr_after = []
+    for d in range(n_days):
+        i_d = i_means[d]
+        c0 = _nxcorr2d(i_d, i_ref)
+        corr_before.append(c0)
+        if d == ref_idx or ref_norm <= 0.0 or np.allclose(i_d, i_ref, atol=1e-12, rtol=0.0):
+            dy, dx, c1 = 0.0, 0.0, c0
+        else:
+            img_fft = np.fft.fft2(i_d)
+            best_val, best_xy = c0, (0.0, 0.0)
+            for g_dy in grid:
+                for g_dx in grid:
+                    val = _nxcorr2d(shift_2d(img_fft, g_dy, g_dx), i_ref)
+                    if val > best_val:
+                        best_val, best_xy = val, (float(g_dy), float(g_dx))
+            res = minimize(
+                lambda p: -_nxcorr2d(shift_2d(img_fft, float(p[0]), float(p[1])), i_ref),
+                best_xy,
+                method="Powell",
+                options={"xtol": 1e-4, "ftol": 1e-8},
+            )
+            dy, dx = float(res.x[0]), float(res.x[1])
+            c1 = -float(res.fun)
+            if c1 < best_val:
+                dy, dx, c1 = best_xy[0], best_xy[1], best_val
+        corr_after.append(c1)
+        shifts_pix.append([dy, dx])
+        # Native axis y is North (+dy -> +North), axis x is -East (+dx -> -East).
+        shifts_uas.append([-dx * float(pixel_uas), dy * float(pixel_uas)])
+        aligned.append(fft_shift_stokes(ensemble_maps[d], dy, dx))
+
+    info = dict(
+        method="stokes_i_2d_nxcorr_fft_shift",
+        reference_day_index=int(ref_idx),
+        reference_day=DAYS[ref_idx] if ref_idx < len(DAYS) else str(ref_idx),
+        shifts_dy_dx_pixels=shifts_pix,
+        shifts_deast_dnorth_uas=shifts_uas,
+        nxcorr_before=corr_before,
+        nxcorr_after=corr_after,
+    )
+    return aligned, info

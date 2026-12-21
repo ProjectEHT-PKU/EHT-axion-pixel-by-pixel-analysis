@@ -39,7 +39,7 @@ from eht_axion.analysis.likelihood import MODES
 from eht_axion.analysis.model import cloud_amplitude_scaling
 from eht_axion.analysis.results import read_results
 from eht_axion.analysis.expected_signal import _integrate, _operator, preprocess_frame, snapshot_response
-from eht_axion.eht.ensemble import global_diagnostics
+from eht_axion.eht.ensemble import align_ensemble_stokes_i, global_diagnostics
 from eht_axion.experiment import DEFAULT_PATH, EHT_DAYS, analysis_geometry, physical_scale, read_experiment
 from eht_axion.physics import HBAR_EV_S, omega
 from eht_axion.raptor.build import _clean_source
@@ -1263,7 +1263,13 @@ def run(args):
             if has_slepian and "basis" in info["slepian_h3"] and "data_vector" in info["slepian_h3"]:
                 s_obs = info["slepian_h3"]
                 eht_maps = np.load(ensemble / "stokes.npy", mmap_mode="r", allow_pickle=False)
-                mean_i = np.asarray(eht_maps[..., 0].mean(axis=(0, 1)), dtype=float)
+                aligned_eht, _ = align_ensemble_stokes_i(
+                    eht_maps, pixel_uas=fov / n_img, ref_day_index=-1
+                )
+                mean_i = np.asarray(
+                    np.mean([day_maps[..., 0].mean(axis=0) for day_maps in aligned_eht], axis=0),
+                    dtype=float,
+                )
                 mean_i = mean_i / mean_i.max()
                 mask_ne = mask_xy.T
                 basis_mat = np.asarray(s_obs["basis"], dtype=float)

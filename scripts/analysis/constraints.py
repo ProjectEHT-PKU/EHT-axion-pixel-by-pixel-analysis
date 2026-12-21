@@ -40,7 +40,7 @@ from eht_axion.analysis.observations import (
 from eht_axion.analysis.posterior import model_independent_coupling_limit
 from eht_axion.analysis.results import write_results
 from eht_axion.analysis.expected_signal import load_expected_signal
-from eht_axion.eht.ensemble import map_evpa
+from eht_axion.eht.ensemble import align_ensemble_stokes_i, map_evpa
 from eht_axion.experiment import (
     ANGULAR_BINS, DEFAULT_PATH, analysis_geometry, physical_scale, read_experiment,
 )
@@ -51,8 +51,8 @@ from eht_axion.provenance import (
 from eht_axion.raptor.images import input_cadence_hours
 
 
-# Paper VII Sec. 5.2 centring = zero shift in this reproduction: no registration.
-CENTERING = 'zero shift'
+# Inter-epoch alignment to Apr 11 via Stokes I 2D normalized cross-correlation (EHT Paper VII Sec. 5.3).
+CENTERING = 'stokes-I 2D cross-correlation to Apr 11 (EHT Paper VII Sec. 5.3)'
 
 
 def options_from_config(config, background_sigma_radians):
@@ -507,9 +507,13 @@ def prepare_constraint_inputs(ensemble, expected, config, products):
     ensemble_maps = np.load(stokes_path, mmap_mode='r', allow_pickle=False)
     if ensemble_maps.shape != (len(DAYS), draws, n, n, 4):
         raise ValueError('Ensemble Stokes sample shape mismatch')
+    pixel_uas = float(config['shared']['image']['fov_uas']) / n
+    aligned_maps, alignment_info = align_ensemble_stokes_i(
+        ensemble_maps, pixel_uas=pixel_uas, ref_day_index=-1
+    )
     data, masks, angular_masks = [], [], []
     operator = theory_aperture_operator(config)
-    for maps in ensemble_maps:
+    for maps in aligned_maps:
         aperture, sector_intensity, sector_polarized = matched_aperture_samples(maps, operator)
         # Draw-mean sector statistics; both thresholds always apply
         # (polarization_fraction 0 selects by brightness only).
@@ -586,6 +590,7 @@ def prepare_constraint_inputs(ensemble, expected, config, products):
     sigmas = {dim: dict(stokes=str(stokes_path), cadence_hours=cadence)
               for dim in ('1d', 'mode9_h3')}
     return prepared, inputs, dict(stage=record['stage'], centering=CENTERING,
+        alignment=alignment_info,
         background_selection='pooled scalar on 1D sectors; stationary Matern-5/2 distance kernel on '
                              'slepian_h3/beam_h3; empirical diagonal on mode9_h3'), \
         sigmas, background_inputs
