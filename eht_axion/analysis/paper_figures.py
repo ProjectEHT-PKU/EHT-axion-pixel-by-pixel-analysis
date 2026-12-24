@@ -101,63 +101,125 @@ def colorbar(fig, ax, artist, label):
     return cb
 
 
-def radial_function(out, profiles, window, horizon_rg, switch_alpha, sample_radii):
-    """profiles: [(alpha, table spin, high-spin table?, r, R/Rmax)]; window: (radius, exponent)."""
-    fig, axes = plt.subplots(
-        1, 2, figsize=(6.5, 3.1), layout="constrained", gridspec_kw={"width_ratios": [1.35, 1]}
-    )
-    colors = plt.colormaps["viridis"](np.linspace(0.05, 0.92, len(profiles)))
-    samples = []
-    for (alpha, _spin, high, r, response), color in zip(profiles, colors):
-        axes[0].plot(r, response, color=color, label=f"{alpha:.2f}" + ("*" if high else ""))
-        samples.append(np.interp(sample_radii, r, response))
-    radius, exponent = window
-    r = np.geomspace(1, 60, 600)
-    axes[0].plot(r, np.exp(-((r / radius) ** exponent)), "k--", linewidth=1.1, label="$W(r)$")
-    axes[0].axvspan(1, horizon_rg, color=".75", alpha=0.7, zorder=-2)
-    axes[0].set(
-        xscale="log",
-        xlim=(1, 60),
-        ylim=(0, 1.04),
-        xlabel="$r$ ($r_g$)",
-        ylabel=r"$R_{211}/R_{\max}$",
-        title="(a) Radial profile and field window",
-    )
-    axes[0].set_xticks([1, 2, 5, 10, 20, 60], ["1", "2", "5", "10", "20", "60"])
-    low = next(spin for _, spin, high, _, _ in profiles if not high)
-    highs = sorted({spin for _, spin, high, _, _ in profiles if high})
-    axes[0].legend(
-        ncol=3,
-        title=rf"$\alpha$; $a={low:g}$" + "".join(f", * $a={s:g}$" for s in highs),
-        title_fontsize=8,
-        fontsize=8,
-        loc="upper left",
-        columnspacing=0.6,
-        handlelength=1.2,
-    )
-    samples = np.asarray(samples)
-    alphas = [p[0] for p in profiles]
-    for index, color in zip(range(min(3, len(sample_radii))), COLORS):
-        axes[1].plot(
-            alphas,
-            samples[:, index],
-            "o-",
-            color=color,
-            markersize=3,
-            label=f"$r={sample_radii[index]:g}\\,r_g$",
+def _normalized_table_curves(table, sample_radii):
+    """Return (alphas, normalized_R_at_sample_radii) for a dense (alpha, r, |R|, ...) radial table."""
+    arr = np.asarray(table, dtype=float)
+    alphas = np.unique(arr[:, 0])
+    radii = np.unique(arr[:, 1])
+    values = arr[:, 2].reshape(len(alphas), len(radii))
+    peak = np.max(values, axis=1, keepdims=True)
+    normed = np.divide(values, peak, out=np.zeros_like(values), where=peak > 0)
+    curves = np.column_stack([np.interp(sample_radii, radii, row) for row in normed]).T
+    return alphas, curves
+
+
+def radial_function(out, profiles, window, horizon_rg, switch_alpha, sample_radii, *, dense_tables=None):
+    """Original two-panel Times New Roman Fig. 1: R_{211}(r) and R_{211}(alpha)."""
+    from itertools import cycle, islice
+
+    del window, switch_alpha  # W(r) and spin-table details are documented in Appendix B.
+    serif_style = {
+        "font.family": "Times New Roman",
+        "mathtext.fontset": "custom",
+        "mathtext.rm": "Times New Roman",
+        "mathtext.it": "Times New Roman:italic",
+        "mathtext.bf": "Times New Roman:bold",
+        "axes.spines.top": True,
+        "axes.spines.right": True,
+        "axes.linewidth": 0.9,
+    }
+    base_colors = plt.get_cmap("Set2").colors
+    colors_left = list(islice(cycle(base_colors), len(profiles)))
+    colors_right = list(islice(cycle(base_colors), len(sample_radii)))
+    low_spin = next((spin for _, spin, high, _, _ in profiles if not high), profiles[0][1])
+    r_ps = 2.0 * (1.0 + np.cos(2.0 / 3.0 * np.arccos(low_spin)))
+    r_max_plot = 20.0
+
+    with plt.rc_context(serif_style):
+        fig, (ax_r, ax_a) = plt.subplots(1, 2, figsize=(11.2, 4.35), constrained_layout=True)
+
+        # Panel (a): R_{211}(r) / R_max for each alpha, masked outside the horizon (no zero-padding kinks).
+        samples = []
+        for (alpha, _spin, _high, r, response), color in zip(profiles, colors_left):
+            r_arr = np.asarray(r, dtype=float)
+            val_arr = np.asarray(response, dtype=float)
+            keep = (r_arr >= horizon_rg) & (r_arr <= r_max_plot)
+            ax_r.plot(r_arr[keep], val_arr[keep], color=color, lw=2.3, label=rf"$\alpha = {alpha:.2f}$")
+            samples.append(np.interp(sample_radii, r_arr, val_arr))
+        ax_r.axvspan(0.0, horizon_rg, color="gray", alpha=0.3, zorder=0)
+        ax_r.text(
+            horizon_rg * 0.58,
+            0.5,
+            "black hole",
+            color="dimgray",
+            fontsize=13,
+            ha="center",
+            va="center",
+            rotation=90,
+            alpha=0.75,
         )
-    if switch_alpha is not None:
-        axes[1].axvline(switch_alpha, color=".7", linewidth=0.8, linestyle=":")
-    axes[1].set(
-        xlabel=r"$\alpha$",
-        ylabel=r"$R_{211}/R_{\max}$",
-        title="(b) Inner-cloud radial amplitude",
-        ylim=(0, 1.04),
-    )
-    axes[1].legend(loc="upper left", frameon=False)
-    for ax in axes:
-        grid(ax)
-    save(fig, out, "radial_function")
+        ax_r.axvline(r_ps, color="darkgreen", linestyle="--", linewidth=1.6)
+        ax_r.text(
+            r_ps - 0.15,
+            0.70,
+            "photon sphere",
+            rotation=90,
+            va="top",
+            ha="right",
+            fontsize=14,
+            color="darkgreen",
+        )
+        ax_r.set(
+            xlim=(0.0, r_max_plot),
+            ylim=(0.0, 1.0),
+            xlabel=r"$r/r_g$",
+            ylabel=r"$R_{211}/R_{\rm max}$",
+            title=r"Axion Radial Function $R_{211}(r)$",
+        )
+        ax_r.set_xticks([0, 5, 10, 15, 20], ["0", "5", "10", "15", "20"])
+        ax_r.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0], ["0", "0.2", "0.4", "0.6", "0.8", "1.0"])
+        ax_r.legend(loc="lower right", frameon=True, ncol=2, fontsize=11.5)
+
+        # Panel (b): smooth R_{211}(alpha) / R_max at fixed radii.
+        samples = np.asarray(samples)
+        if dense_tables is not None:
+            low_table, high_table = dense_tables
+            a_low, c_low = _normalized_table_curves(low_table, sample_radii)
+            a_high, c_high = _normalized_table_curves(high_table, sample_radii)
+            low_keep = a_low <= 0.3001
+            high_keep = a_high >= 0.2999
+            for idx, (radius, color) in enumerate(zip(sample_radii, colors_right)):
+                ax_a.plot(
+                    a_low[low_keep], c_low[low_keep, idx], color=color, lw=2.3,
+                    label=rf"$r={radius:g}\,r_g$",
+                )
+                ax_a.plot(a_high[high_keep], c_high[high_keep, idx], color=color, lw=2.3)
+            alpha_max = float(max(a_low.max(), a_high.max()))
+        else:
+            alphas = np.asarray([p[0] for p in profiles], dtype=float)
+            for idx, (radius, color) in enumerate(zip(sample_radii, colors_right)):
+                ax_a.plot(alphas, samples[:, idx], color=color, lw=2.3, label=rf"$r={radius:g}\,r_g$")
+            alpha_max = float(alphas.max())
+
+        ax_a.set(
+            xlim=(0.10, alpha_max),
+            ylim=(0.0, 1.0),
+            xlabel=r"$\alpha$",
+            ylabel=r"$R_{211}/R_{\rm max}$",
+            title=r"Axion Radial Function $R_{211}(\alpha)$",
+        )
+        ax_a.set_xticks([0.1, 0.2, 0.3, 0.4], ["0.1", "0.2", "0.3", "0.4"])
+        ax_a.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0], ["0", "0.2", "0.4", "0.6", "0.8", "1.0"])
+        ax_a.legend(loc="lower right", frameon=True, fontsize=11.5)
+
+        for ax in (ax_r, ax_a):
+            ax.xaxis.label.set_size(16)
+            ax.yaxis.label.set_size(16)
+            ax.title.set_size(17)
+            ax.title.set_y(1.02)
+            ax.tick_params(axis="both", which="major", labelsize=13)
+
+        save(fig, out, "radial_function")
     return samples
 
 

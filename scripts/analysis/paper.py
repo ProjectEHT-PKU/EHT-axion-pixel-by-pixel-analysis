@@ -48,7 +48,7 @@ from eht_axion.raptor.layout import image_cube
 PAPER_ALPHA = 0.30  # alpha of the response maps, expected-signal figure, chi^2 table and fit figure
 PAPER_SNAPSHOT_LABEL = 2300  # GRMHD label of the response-map figure
 TICKS = dict(stride=4, intensity_fraction=0.1, polarization_fraction=0.2, length_uas=9.0)  # EVPA ticks
-RADIAL_SAMPLE_RG = (5.0, 10.0, 20.0)  # radii of the radial-amplitude panel
+RADIAL_SAMPLE_RG = (5.0, 10.0, 15.0, 20.0)  # radii of the radial-amplitude panel
 WINDOW_SAMPLE_RG = 20.0  # radius at which W(r) is quoted
 ORBIT_RADIUS_RG = 5.0  # radius of the quoted Newtonian orbital period
 GROWTH_RATE_DENOMINATOR = 24.0  # omega_i = a alpha^9 / (24 t_g), leading order (Detweiler 1980)
@@ -1243,7 +1243,15 @@ def run(args):
             low = [alpha for alpha, _s, is_high, _r, _v in profiles if not is_high]
             switch = (max(low) + min(high)) / 2 if high and low else None
             horizon = 1 + np.sqrt(1 - config["raptor"]["fluid_spin"] ** 2)
-            figures.radial_function(figure_dir, profiles, window, horizon, switch, RADIAL_SAMPLE_RG)
+            figures.radial_function(
+                figure_dir,
+                profiles,
+                window,
+                horizon,
+                switch,
+                RADIAL_SAMPLE_RG,
+                dense_tables=(tables["low"][0], tables["high"][0]),
+            )
             figures.two_photon(figure_dir, TWO_EMITTER["left_ratio"], TWO_EMITTER["right_phi_degrees"])
             fov = config["shared"]["image"]["fov_uas"]
             n_img = int(config["shared"]["image"]["shape"])
