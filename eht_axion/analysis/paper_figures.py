@@ -113,21 +113,24 @@ def _normalized_table_curves(table, sample_radii):
     return alphas, curves
 
 
+_SERIF_STYLE = {
+    "font.family": "Times New Roman",
+    "mathtext.fontset": "custom",
+    "mathtext.rm": "Times New Roman",
+    "mathtext.it": "Times New Roman:italic",
+    "mathtext.bf": "Times New Roman:bold",
+    "axes.spines.top": True,
+    "axes.spines.right": True,
+    "axes.linewidth": 0.9,
+}
+
+
 def radial_function(out, profiles, window, horizon_rg, switch_alpha, sample_radii, *, dense_tables=None):
     """Original two-panel Times New Roman Fig. 1: R_{211}(r) and R_{211}(alpha)."""
     from itertools import cycle, islice
 
     del window  # W(r) is documented in Appendix B.
-    serif_style = {
-        "font.family": "Times New Roman",
-        "mathtext.fontset": "custom",
-        "mathtext.rm": "Times New Roman",
-        "mathtext.it": "Times New Roman:italic",
-        "mathtext.bf": "Times New Roman:bold",
-        "axes.spines.top": True,
-        "axes.spines.right": True,
-        "axes.linewidth": 0.9,
-    }
+    serif_style = _SERIF_STYLE
     base_colors = plt.get_cmap("Set2").colors
     colors_left = list(islice(cycle(base_colors), len(profiles)))
     colors_right = list(islice(cycle(base_colors), len(sample_radii)))
@@ -246,31 +249,63 @@ def kappa_direct(ratio, chi12, phi12, amplitude, phases):
     return 2 * np.abs(np.mean(delta * np.exp(-1j * psi))) / amplitude
 
 
-def two_photon(out, left_ratio, right_phi_degrees):
-    chi = np.linspace(0, np.pi / 2, 401)
-    phi = np.linspace(0, np.pi, 401)
-    ratio = np.linspace(0.01, 1.0, 400)
-    fig, axes = plt.subplots(1, 2, figsize=(6.6, 2.8), constrained_layout=True)
-    c, f = np.meshgrid(chi, phi)
-    r, c2 = np.meshgrid(ratio, chi)
-    norm = TwoSlopeNorm(vmin=0, vcenter=1, vmax=3)
-    for ax, x, y, k in (
-        (axes[0], np.degrees(chi), np.degrees(phi), kappa(left_ratio, c, f)),
-        (axes[1], ratio, np.degrees(chi), kappa(r, c2, np.deg2rad(right_phi_degrees))),
-    ):
-        mesh = ax.pcolormesh(
-            x, y, np.clip(k, 0, 3), cmap="RdBu_r", norm=norm, shading="auto", rasterized=True
+def two_photon(out, left_ratio, right_phi_degrees, *, ratio_range=None, log10_limit=None):
+    """Original two-panel Times New Roman Fig. 2: log10(kappa) density maps with shared colorbar."""
+    r_lo, r_hi = (0.5, 2.0) if ratio_range is None else ratio_range
+    vmax = 1.5 if log10_limit is None else float(log10_limit)
+    chi = np.linspace(0.0, np.pi / 2.0, 401)
+    phi = np.linspace(0.0, np.pi, 401)
+    ratio = np.linspace(float(r_lo), float(r_hi), 401)
+    c_grid, f_grid = np.meshgrid(chi, phi)
+    r_grid, c2_grid = np.meshgrid(ratio, chi)
+
+    def _log10_kappa(k):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            val = np.log10(np.where(np.isfinite(k) & (k > 0), k, np.nan))
+        return np.clip(np.where(np.isfinite(val), val, vmax), -vmax, vmax)
+
+    z_left = _log10_kappa(kappa(left_ratio, c_grid, f_grid))
+    z_right = _log10_kappa(kappa(r_grid, c2_grid, np.deg2rad(right_phi_degrees)))
+
+    with plt.rc_context(_SERIF_STYLE):
+        fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(9.4, 4.35), constrained_layout=True)
+        mesh = ax_l.pcolormesh(
+            np.degrees(c_grid), np.degrees(f_grid), z_left,
+            cmap="RdBu_r", vmin=-vmax, vmax=vmax, shading="auto", rasterized=True,
         )
-        ax.contour(x, y, k, levels=[1.0], colors="k", linewidths=0.8)
-    axes[0].set_xlabel(r"EVPA difference $|\chi_{12}|$ (deg)")
-    axes[0].set_ylabel(r"axion phase difference $|\phi_{12}|$ (deg)")
-    axes[0].set_title(rf"$|P_2/P_1|={left_ratio:g}$", fontsize=9)
-    axes[1].set_xlabel(r"$|P_2/P_1|$")
-    axes[1].set_ylabel(r"EVPA difference $|\chi_{12}|$ (deg)")
-    axes[1].set_title(rf"$|\phi_{{12}}|={right_phi_degrees:g}^\circ$", fontsize=9)
-    cbar = fig.colorbar(mesh, ax=axes, shrink=0.9, extend="max")
-    cbar.set_label(r"$\kappa=\mathcal{A}^{\rm tot}/\mathcal{A}$")
-    save(fig, out, "two_photon")
+        ax_r.pcolormesh(
+            r_grid, np.degrees(c2_grid), z_right,
+            cmap="RdBu_r", vmin=-vmax, vmax=vmax, shading="auto", rasterized=True,
+        )
+
+        ax_l.set(
+            xlim=(0.0, 90.0), ylim=(0.0, 180.0),
+            xlabel=r"$\chi_{12}$", ylabel=r"$\phi_{12}$",
+            title=rf"$|P_1/P_2|={left_ratio:g}$",
+        )
+        ax_l.set_xticks([0, 22.5, 45, 67.5, 90], [r"$0^\circ$", r"$22.5^\circ$", r"$45^\circ$", r"$67.5^\circ$", r"$90^\circ$"])
+        ax_l.set_yticks([0, 45, 90, 135, 180], [r"$0^\circ$", r"$45^\circ$", r"$90^\circ$", r"$135^\circ$", r"$180^\circ$"])
+
+        ax_r.set(
+            xlim=(float(r_lo), float(r_hi)), ylim=(0.0, 90.0),
+            xlabel=r"$|P_1/P_2|$", ylabel=r"$\chi_{12}$",
+            title=rf"$\phi_{{12}}={right_phi_degrees:g}^\circ$",
+        )
+        ax_r.set_xticks([0.5, 1.0, 1.5, 2.0], ["0.5", "1.0", "1.5", "2.0"])
+        ax_r.set_yticks([0, 22.5, 45, 67.5, 90], [r"$0^\circ$", r"$22.5^\circ$", r"$45^\circ$", r"$67.5^\circ$", r"$90^\circ$"])
+
+        for ax in (ax_l, ax_r):
+            ax.xaxis.label.set_size(15)
+            ax.yaxis.label.set_size(15)
+            ax.title.set_size(17)
+            ax.title.set_y(1.02)
+            ax.tick_params(axis="both", which="major", labelsize=12.5)
+
+        cbar = fig.colorbar(mesh, ax=(ax_l, ax_r), fraction=0.042, pad=0.025)
+        cbar.set_ticks([-1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5])
+        cbar.ax.tick_params(labelsize=12.5)
+        cbar.ax.set_title(r"$\log_{10}\kappa$", fontsize=14.5, pad=8)
+        save(fig, out, "two_photon")
 
 
 def signal_maps(out, frame, amplitude_deg, phase, fraction, fov, tick, mask_xy=None):

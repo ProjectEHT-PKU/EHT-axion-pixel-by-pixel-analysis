@@ -53,8 +53,10 @@ WINDOW_SAMPLE_RG = 20.0  # radius at which W(r) is quoted
 ORBIT_RADIUS_RG = 5.0  # radius of the quoted Newtonian orbital period
 GROWTH_RATE_DENOMINATOR = 24.0  # omega_i = a alpha^9 / (24 t_g), leading order (Detweiler 1980)
 TWO_EMITTER = dict(
-    left_ratio=0.7,
-    right_phi_degrees=45.0,
+    left_ratio=1.5,
+    right_phi_degrees=165.0,
+    right_ratio_range=(0.5, 2.0),
+    log10_limit=1.5,
     check_amplitude=1e-5,
     check_phases=256,
     check_points=((0.7, 1.2, 0.8), (0.9, 1.5, 0.785), (0.4, 0.3, 2.0)),
@@ -1252,7 +1254,13 @@ def run(args):
                 RADIAL_SAMPLE_RG,
                 dense_tables=(tables["low"][0], tables["high"][0]),
             )
-            figures.two_photon(figure_dir, TWO_EMITTER["left_ratio"], TWO_EMITTER["right_phi_degrees"])
+            figures.two_photon(
+                figure_dir,
+                TWO_EMITTER["left_ratio"],
+                TWO_EMITTER["right_phi_degrees"],
+                ratio_range=TWO_EMITTER["right_ratio_range"],
+                log10_limit=TWO_EMITTER["log10_limit"],
+            )
             fov = config["shared"]["image"]["fov_uas"]
             n_img = int(config["shared"]["image"]["shape"])
             mean = expected_arrays["2d/amplitude_mean"][j["2d"]]
