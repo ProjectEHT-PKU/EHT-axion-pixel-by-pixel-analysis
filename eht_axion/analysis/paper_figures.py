@@ -117,7 +117,7 @@ def radial_function(out, profiles, window, horizon_rg, switch_alpha, sample_radi
     """Original two-panel Times New Roman Fig. 1: R_{211}(r) and R_{211}(alpha)."""
     from itertools import cycle, islice
 
-    del window, switch_alpha  # W(r) and spin-table details are documented in Appendix B.
+    del window  # W(r) is documented in Appendix B.
     serif_style = {
         "font.family": "Times New Roman",
         "mathtext.fontset": "custom",
@@ -133,7 +133,13 @@ def radial_function(out, profiles, window, horizon_rg, switch_alpha, sample_radi
     colors_right = list(islice(cycle(base_colors), len(sample_radii)))
     low_spin = next((spin for _, spin, high, _, _ in profiles if not high), profiles[0][1])
     r_ps = 2.0 * (1.0 + np.cos(2.0 / 3.0 * np.arccos(low_spin)))
-    r_max_plot = 20.0
+    r_max_plot = float(max(sample_radii))
+    profile_alphas = np.asarray([p[0] for p in profiles], dtype=float)
+    low_profile_alphas = [alpha for alpha, _s, is_high, _r, _v in profiles if not is_high]
+    alpha_switch = float(max(low_profile_alphas)) if low_profile_alphas else (
+        float(switch_alpha) if switch_alpha is not None else float(profile_alphas.max())
+    )
+    alpha_min = float(profile_alphas.min())
 
     with plt.rc_context(serif_style):
         fig, (ax_r, ax_a) = plt.subplots(1, 2, figsize=(11.2, 4.35), constrained_layout=True)
@@ -186,23 +192,22 @@ def radial_function(out, profiles, window, horizon_rg, switch_alpha, sample_radi
             low_table, high_table = dense_tables
             a_low, c_low = _normalized_table_curves(low_table, sample_radii)
             a_high, c_high = _normalized_table_curves(high_table, sample_radii)
-            low_keep = a_low <= 0.3001
-            high_keep = a_high >= 0.2999
+            low_keep = a_low <= alpha_switch + 1e-6
+            high_keep = a_high >= alpha_switch - 1e-6
             for idx, (radius, color) in enumerate(zip(sample_radii, colors_right)):
                 ax_a.plot(
                     a_low[low_keep], c_low[low_keep, idx], color=color, lw=2.3,
                     label=rf"$r={radius:g}\,r_g$",
                 )
                 ax_a.plot(a_high[high_keep], c_high[high_keep, idx], color=color, lw=2.3)
-            alpha_max = float(max(a_low.max(), a_high.max()))
+            alpha_max = float(max(profile_alphas.max(), a_low[low_keep].max(), a_high[high_keep].max()))
         else:
-            alphas = np.asarray([p[0] for p in profiles], dtype=float)
             for idx, (radius, color) in enumerate(zip(sample_radii, colors_right)):
-                ax_a.plot(alphas, samples[:, idx], color=color, lw=2.3, label=rf"$r={radius:g}\,r_g$")
-            alpha_max = float(alphas.max())
+                ax_a.plot(profile_alphas, samples[:, idx], color=color, lw=2.3, label=rf"$r={radius:g}\,r_g$")
+            alpha_max = float(profile_alphas.max())
 
         ax_a.set(
-            xlim=(0.10, alpha_max),
+            xlim=(alpha_min, alpha_max),
             ylim=(0.0, 1.0),
             xlabel=r"$\alpha$",
             ylabel=r"$R_{211}/R_{\rm max}$",
